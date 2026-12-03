@@ -1,0 +1,10 @@
+{
+  "name": "obsidian-workspace-scroll-memory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Obsidian plugin: remembers the scroll position of every tab per workspace.",
+  "scripts": {
+    "check": "node --check main.js",
+    "build": "node --check main.js && node install.mjs"
+  }
+}
