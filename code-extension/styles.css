@@ -1,0 +1,560 @@
+/* Background, cursor, and selection for every code block, plus fallback token colors for languages
+   the bundled grammars do not cover. One Dark Pro, taken from the theme's VS Code file (Binaryify/OneDark-Pro, themes/OneDark-Pro.json).
+   Scoped to fenced code blocks so inline code keeps the vault theme's look.
+   Reading view uses Prism classes (.token.*); live preview and source mode use CodeMirror 5 classes (.cm-*). */
+.markdown-rendered pre,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock {
+  --odp-fg: #abb2bf;
+  --odp-bg: #282c34;
+  --odp-comment: #7f848e;
+  --odp-quote: #5c6370;
+  --odp-red: #e06c75;
+  --odp-orange: #d19a66;
+  --odp-yellow: #e5c07b;
+  --odp-green: #98c379;
+  --odp-cyan: #56b6c2;
+  --odp-blue: #61afef;
+  --odp-purple: #c678dd;
+
+  /* Obsidian's own code rules read these, so overriding them recolors its defaults too. */
+  --code-background: var(--odp-bg);
+  --code-normal: var(--odp-fg);
+  --code-comment: var(--odp-comment);
+  --code-function: var(--odp-blue);
+  --code-important: var(--odp-purple);
+  --code-keyword: var(--odp-purple);
+  --code-operator: var(--odp-cyan);
+  --code-property: var(--odp-red);
+  --code-punctuation: var(--odp-fg);
+  --code-string: var(--odp-green);
+  --code-tag: var(--odp-red);
+  --code-value: var(--odp-orange);
+  --text-selection: #67769660;
+  color: var(--odp-fg);
+}
+
+/* The editor's caret is the browser's own, so it follows caret-color on the line it sits in.
+   #528bff is the theme's editorCursor.foreground. */
+.markdown-source-view.mod-cm6 .HyperMD-codeblock {
+  caret-color: #528bff;
+}
+
+.markdown-rendered pre ::selection {
+  background-color: #67769660;
+}
+
+.markdown-rendered pre > button.copy-code-button,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .code-block-flair {
+  color: var(--odp-comment);
+}
+
+.markdown-rendered pre > button.copy-code-button:hover,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .code-block-flair:hover {
+  color: var(--odp-fg);
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Reading view (Prism) */
+
+/* VS Code colors plain identifiers red in these languages and plain CSS values orange. Prism leaves
+   that text untokenized, so it takes the block's base color. */
+.markdown-rendered pre code:is(.language-javascript, .language-js, .language-jsx, .language-typescript, .language-ts, .language-tsx, .language-java, .language-rust) {
+  color: var(--odp-red);
+}
+
+.markdown-rendered pre code:is(.language-css, .language-scss, .language-less) {
+  color: var(--odp-orange);
+}
+
+.markdown-rendered pre .token.comment,
+.markdown-rendered pre .token.prolog,
+.markdown-rendered pre .token.cdata,
+.markdown-rendered pre .token.shebang.important {
+  color: var(--odp-comment);
+  font-style: italic;
+}
+
+.markdown-rendered pre .token.punctuation,
+.markdown-rendered pre .token.tag .token.punctuation,
+.markdown-rendered pre .token.attr-equals,
+.markdown-rendered pre .token.doctype,
+.markdown-rendered pre .token.interpolation {
+  color: var(--odp-fg);
+}
+
+.markdown-rendered pre .token.keyword,
+.markdown-rendered pre .token.important,
+.markdown-rendered pre .token.atrule,
+.markdown-rendered pre .token.rule,
+.markdown-rendered pre .token.directive,
+.markdown-rendered pre .token.directive-hash,
+.markdown-rendered pre .token.arrow,
+.markdown-rendered pre .token.interpolation-punctuation {
+  color: var(--odp-purple);
+}
+
+.markdown-rendered pre .token.string,
+.markdown-rendered pre .token.char,
+.markdown-rendered pre .token.template-string,
+.markdown-rendered pre .token.attr-value,
+.markdown-rendered pre .token.attr-value .token.punctuation,
+.markdown-rendered pre .token.inserted,
+.markdown-rendered pre .token.code,
+.markdown-rendered pre .token.code-snippet,
+.markdown-rendered pre .token.equation {
+  color: var(--odp-green);
+}
+
+.markdown-rendered pre .token.number,
+.markdown-rendered pre .token.boolean,
+.markdown-rendered pre .token.constant,
+.markdown-rendered pre .token.null,
+.markdown-rendered pre .token.nil,
+.markdown-rendered pre .token.attr-name,
+.markdown-rendered pre .token.hexcode,
+.markdown-rendered pre .token.doctype .token.name {
+  color: var(--odp-orange);
+}
+
+.markdown-rendered pre .token.function,
+.markdown-rendered pre .token.function-definition,
+.markdown-rendered pre .token.macro-name,
+.markdown-rendered pre .token.decorator,
+.markdown-rendered pre .token.annotation {
+  color: var(--odp-blue);
+}
+
+.markdown-rendered pre .token.class-name,
+.markdown-rendered pre .token.namespace,
+.markdown-rendered pre .token.maybe-class-name,
+.markdown-rendered pre .token.lifetime-annotation {
+  color: var(--odp-yellow);
+  opacity: 1;
+}
+
+.markdown-rendered pre .token.builtin,
+.markdown-rendered pre .token.operator,
+.markdown-rendered pre .token.regex,
+.markdown-rendered pre .token.escape,
+.markdown-rendered pre .token.symbol {
+  color: var(--odp-cyan);
+}
+
+.markdown-rendered pre .token.property,
+.markdown-rendered pre .token.tag,
+.markdown-rendered pre .token.doctype .token.doctype-tag,
+.markdown-rendered pre .token.variable,
+.markdown-rendered pre .token.parameter,
+.markdown-rendered pre .token.entity,
+.markdown-rendered pre .token.unit,
+.markdown-rendered pre .token.deleted,
+.markdown-rendered pre .token.title {
+  color: var(--odp-red);
+}
+
+/* The theme sets italic only on comments, parameters, JSX attribute names, and Markdown emphasis, and bold nowhere. */
+.markdown-rendered pre .token.important,
+.markdown-rendered pre .token.bold,
+.markdown-rendered pre .token.title {
+  font-weight: inherit;
+}
+
+.markdown-rendered pre .token.parameter,
+.markdown-rendered pre :is(.language-jsx, .language-tsx) .token.attr-name {
+  font-style: italic;
+}
+
+/* Per-language departures. */
+
+/* A C preprocessor line is one macro token; only the directive and the defined name are colored. */
+.markdown-rendered pre .token.macro {
+  color: var(--odp-fg);
+}
+
+.markdown-rendered pre .language-rust .token.macro {
+  color: var(--odp-blue);
+}
+
+.markdown-rendered pre .language-rust .token.attribute {
+  color: var(--odp-fg);
+}
+
+.markdown-rendered pre :is(.language-c, .language-cpp) .token.operator,
+.markdown-rendered pre .language-go .token.builtin {
+  color: var(--odp-purple);
+}
+
+.markdown-rendered pre :is(.language-typescript, .language-ts, .language-tsx) .token.builtin,
+.markdown-rendered pre .language-java .token.annotation {
+  color: var(--odp-yellow);
+}
+
+.markdown-rendered pre .language-json .token.operator,
+.markdown-rendered pre :is(.language-css, .language-scss, .language-less) .token.property {
+  color: var(--odp-fg);
+}
+
+.markdown-rendered pre .language-json :is(.token.boolean, .token.null),
+.markdown-rendered pre :is(.language-css, .language-scss, .language-less, .language-sql) .token.function,
+.markdown-rendered pre :is(.language-bash, .language-shell, .language-sh, .language-zsh) .token.function,
+.markdown-rendered pre :is(.language-latex, .language-tex) .token.function,
+.markdown-rendered pre .token.selector :is(.token.pseudo-class, .token.pseudo-element) {
+  color: var(--odp-cyan);
+}
+
+.markdown-rendered pre :is(.language-bash, .language-shell, .language-sh, .language-zsh) .token.parameter {
+  color: var(--odp-orange);
+  font-style: normal;
+}
+
+.markdown-rendered pre :is(.language-yaml, .language-yml, .language-toml) .token.key,
+.markdown-rendered pre :is(.language-latex, .language-tex) .token.keyword,
+.markdown-rendered pre .token.selector {
+  color: var(--odp-red);
+}
+
+.markdown-rendered pre .token.selector .token.class {
+  color: var(--odp-orange);
+}
+
+.markdown-rendered pre .token.selector .token.id {
+  color: var(--odp-blue);
+}
+
+.markdown-rendered pre .token.selector .token.combinator {
+  color: var(--odp-purple);
+}
+
+.markdown-rendered pre :is(.language-markdown, .language-md) .token.bold .token.content {
+  color: var(--odp-orange);
+}
+
+.markdown-rendered pre :is(.language-markdown, .language-md) .token.italic {
+  color: var(--odp-purple);
+  font-style: italic;
+}
+
+.markdown-rendered pre :is(.language-markdown, .language-md) .token.url > .token.content {
+  color: var(--odp-blue);
+}
+
+.markdown-rendered pre :is(.language-markdown, .language-md) .token.url > .token.url {
+  color: var(--odp-purple);
+  text-decoration: underline;
+}
+
+.markdown-rendered pre :is(.language-markdown, .language-md) .token.list.punctuation {
+  color: var(--odp-red);
+}
+
+.markdown-rendered pre :is(.language-markdown, .language-md) .token.blockquote.punctuation {
+  color: var(--odp-quote);
+}
+
+/* Live preview and source mode (CodeMirror 5 modes inside CodeMirror 6).
+   The editor puts no language name on a code block, so each token class gets one color for every
+   language. Where VS Code differs by language, the color below is the one that fits C, C++, Python,
+   and JavaScript. */
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-comment {
+  color: var(--odp-comment);
+  font-style: italic;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-formatting-code-block,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-begin,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-end {
+  color: var(--odp-comment);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-keyword,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-meta,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-type,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-url {
+  color: var(--odp-purple);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-em {
+  color: var(--odp-purple);
+  font-style: italic;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-string,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-string-2 {
+  color: var(--odp-green);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-number,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-atom,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-attribute,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-qualifier,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-strong {
+  color: var(--odp-orange);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-def,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-link {
+  color: var(--odp-blue);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable-3 {
+  color: var(--odp-yellow);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-builtin,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-operator {
+  color: var(--odp-cyan);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable-2,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-property,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-tag,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-header {
+  color: var(--odp-red);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-quote {
+  color: var(--odp-quote);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-header,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-strong {
+  font-weight: inherit;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-punctuation,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-bracket {
+  color: var(--odp-fg);
+}
+
+/* Where the plugin's own highlighter colored a token, its inline color replaces Obsidian's token classes. */
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .code-extension-token [class*="cm-"] {
+  color: inherit;
+  font-style: inherit;
+  font-weight: inherit;
+}
+
+/* File name, line numbers, icon buttons and output area. */
+
+.markdown-rendered pre > .code-extension-title {
+  margin: -0.2em 0 0.7em;
+  color: #7f848e;
+  font-family: var(--font-interface);
+  font-size: 0.78em;
+  line-height: 1.4;
+  user-select: none;
+}
+
+/* The element name lifts this above Obsidian's own button rule. */
+button.code-extension-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: #7f848e;
+  cursor: pointer;
+}
+
+button.code-extension-icon:hover {
+  background: #3e4451;
+  color: #d7dae0;
+}
+
+button.code-extension-icon .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+button.code-extension-run:hover {
+  color: #98c379;
+}
+
+/* Run takes the top right corner in both views, and Obsidian's copy control moves one place to the left. */
+.markdown-rendered pre > button.code-extension-run {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.markdown-rendered pre:not(:hover) > button.code-extension-run {
+  display: none;
+}
+
+.markdown-rendered pre:has(> .code-extension-run) > button.copy-code-button {
+  inset-inline-end: 24px;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-begin button.code-extension-run {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-begin:has(.code-extension-run) .code-block-flair {
+  right: 32px;
+}
+
+/* Live preview labels a block with its language. A click on the label copies the block, so hovering swaps the word for a copy icon. */
+.markdown-source-view.mod-cm6 .code-block-flair:not(:has(svg)):hover {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent;
+}
+
+.markdown-source-view.mod-cm6 .code-block-flair:not(:has(svg)):hover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: #d7dae0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E") center / 14px no-repeat;
+}
+
+.markdown-rendered pre.code-extension-numbered code {
+  counter-reset: code-extension-line;
+}
+
+.markdown-rendered pre.code-extension-numbered .code-extension-line {
+  display: block;
+  position: relative;
+  padding-left: 3.2em;
+  counter-increment: code-extension-line;
+}
+
+.markdown-rendered pre.code-extension-numbered .code-extension-line::before {
+  content: counter(code-extension-line);
+  position: absolute;
+  left: 0;
+  width: 2.2em;
+  color: #495162;
+  text-align: right;
+  user-select: none;
+}
+
+/* Obsidian pads a code line with this same :not(), so a shorter selector would lose to it. */
+.markdown-source-view.mod-cm6 .cm-line.HyperMD-codeblock.code-extension-numbered:not(.HyperMD-list-line) {
+  padding-inline-start: 4em;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.HyperMD-codeblock.code-extension-numbered:not(.HyperMD-list-line)::before {
+  content: attr(data-code-extension-line);
+  position: absolute;
+  left: 0.6em;
+  width: 2.2em;
+  color: #495162;
+  text-align: right;
+  user-select: none;
+}
+
+.code-extension-output {
+  margin: 0 0 1em;
+  padding: 0.2em 0 0.5em;
+  color: #abb2bf;
+  font-size: var(--code-size);
+}
+
+.code-extension-output-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  height: 24px;
+  color: #7f848e;
+  font-family: var(--font-interface);
+  font-size: 0.75rem;
+}
+
+.code-extension-output-status .code-extension-state {
+  display: inline-flex;
+  color: #98c379;
+}
+
+.code-extension-output-status .code-extension-state .svg-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.code-extension-output.is-running .code-extension-state {
+  color: #61afef;
+  animation: code-extension-spin 1s linear infinite;
+}
+
+.code-extension-output.is-failed .code-extension-state {
+  color: #e06c75;
+}
+
+@keyframes code-extension-spin {
+  to { transform: rotate(360deg); }
+}
+
+.code-extension-output-status .code-extension-actions {
+  display: flex;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.code-extension-output:hover .code-extension-actions,
+.code-extension-output.is-running .code-extension-actions {
+  opacity: 1;
+}
+
+.code-extension-output > pre {
+  max-height: 24em;
+  margin: 0;
+  padding: 0.1em 0 0.1em 1.3em;
+  overflow: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-normal);
+  font-family: var(--font-monospace);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.code-extension-output > pre:empty {
+  display: none;
+}
+
+.code-extension-output > img {
+  display: block;
+  max-width: 100%;
+  margin: 0.5em 0 0.2em 1.3em;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+/* Saved output reads as plain text under its block, as the output of a notebook cell does. */
+.markdown-rendered pre.code-extension-saved-output {
+  margin-top: -0.6em;
+  padding: 0.1em 0 0.1em 1.3em;
+  border: none;
+  background: transparent;
+}
+
+.markdown-rendered pre.code-extension-saved-output code {
+  color: var(--text-normal);
+}
+
+/* Obsidian wraps each block of a note in its own div, so the image follows the output's wrapper. */
+.markdown-rendered .el-pre:has(> pre.code-extension-saved-output) + .el-p .internal-embed.image-embed {
+  margin-left: 1.3em;
+}
+
+/* Terminal pane. */
+
+.code-extension-terminal {
+  box-sizing: border-box;
+  padding: 8px 4px 4px 10px;
+  overflow: hidden;
+  background: #282c34;
+}
+
+.code-extension-terminal-host {
+  height: 100%;
+}
