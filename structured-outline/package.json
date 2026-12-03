@@ -1,0 +1,16 @@
+{
+  "name": "structured-outline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Obsidian plugin: a note outline for the sidebar that renders LaTeX math in headings.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && node esbuild.config.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2"
+  }
+}

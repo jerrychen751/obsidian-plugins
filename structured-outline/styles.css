@@ -1,0 +1,21 @@
+/* Obsidian's own trees remove collapsed children from the page; this one keeps them and hides them. */
+.structured-outline .tree-item.is-collapsed > .tree-item-children {
+  display: none;
+}
+
+.structured-outline .tree-item.is-collapsed > .tree-item-self .collapse-icon svg.svg-icon {
+  transform: rotate(calc(var(--direction) * -1 * 90deg));
+}
+
+/* A filter shows every match, including one inside a collapsed heading. */
+.structured-outline.is-filtering .tree-item.is-collapsed > .tree-item-children {
+  display: block;
+}
+
+.structured-outline.is-filtering .tree-item-self:not(.is-match) {
+  color: var(--text-faint);
+}
+
+.structured-outline .tree-item-inner code {
+  font-size: var(--code-size);
+}

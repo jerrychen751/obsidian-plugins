@@ -1,0 +1,9 @@
+{
+  "id": "structured-outline",
+  "name": "Structured Outline",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "description": "An outline of the current note for the sidebar that renders LaTeX math in headings, with collapsing, a filter, and a highlight that follows the scroll position.",
+  "author": "Jerry",
+  "isDesktopOnly": false
+}
