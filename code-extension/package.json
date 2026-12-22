@@ -5,7 +5,9 @@
   "description": "Obsidian plugin: Winter is Coming (light) and One Dark Pro (dark) code blocks highlighted with the grammars VS Code uses.",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "tsc --noEmit && node esbuild.config.mjs"
+    "build": "tsc --noEmit && node esbuild.config.mjs",
+    "test": "node --test test/*.test.ts",
+    "test:lsp": "node --import ./test/resolve-sources.ts --test test/lsp/*.test.ts"
   },
   "devDependencies": {
     "@codemirror/language": "^6.13.1",
