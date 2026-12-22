@@ -19,3 +19,43 @@
 .structured-outline .tree-item-inner code {
   font-size: var(--code-size);
 }
+
+/* Each depth has its own color for the line that ties a heading to the ones under it. */
+.structured-outline .tree-item-children {
+  --nav-indentation-guide-color: #fd8b1f;
+}
+
+.structured-outline .tree-item-children .tree-item-children {
+  --nav-indentation-guide-color: #ffdf00;
+}
+
+.structured-outline .tree-item-children .tree-item-children .tree-item-children {
+  --nav-indentation-guide-color: #07eb23;
+}
+
+.structured-outline .tree-item-children .tree-item-children .tree-item-children .tree-item-children {
+  --nav-indentation-guide-color: #2d8ff0;
+}
+
+.structured-outline .tree-item-children .tree-item-children .tree-item-children .tree-item-children .tree-item-children {
+  --nav-indentation-guide-color: #bc01e2;
+}
+
+/* The line shows where a dragged section would land: above the whole section, below it, or in it. */
+.structured-outline .tree-item.is-drop-before {
+  box-shadow: 0 -2px 0 var(--interactive-accent);
+}
+
+.structured-outline .tree-item.is-drop-after {
+  box-shadow: 0 2px 0 var(--interactive-accent);
+}
+
+.structured-outline .tree-item.is-drop-inside > .tree-item-self {
+  box-shadow: inset 0 0 0 2px var(--interactive-accent);
+}
+
+.nav-header .structured-outline-level {
+  align-self: center;
+  width: 72px;
+  margin-inline-end: var(--size-4-2);
+}

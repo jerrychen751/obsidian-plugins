@@ -8,7 +8,11 @@ Plugins I wrote for my own Obsidian vault. Each folder is one plugin.
     - Runs Python, JavaScript, TypeScript, shell and C++ blocks and shows the output under the block. Python blocks in one note share a session, so variables carry over.
     - Checks CUDA, C++, C, Python, TypeScript and JavaScript blocks in the editor: underlines errors, warnings and unknown names, and shows the signature and documentation of the name under the mouse.
     - Opens a terminal pane.
-- `structured-outline`: an outline of the current note for the sidebar that renders LaTeX math in headings, with collapsing, a filter, and a highlight that follows the scroll position.
+- `structured-outline`: an outline of the current note for the sidebar that renders LaTeX math in headings.
+    - Highlights the heading you have scrolled to, and jumps to a heading when you click it.
+    - Collapses single headings or all of them, opens the tree down to a heading level with a slider, and filters headings as you type.
+    - Moves a whole section when you drag its heading before, after or into another one. The headings in it take the level of their new place, and one undo reverts the move.
+    - Shows a preview of the section when you hold Cmd (Ctrl on Windows and Linux) over its heading.
 - `workspace-scroll-memory`: remembers the scroll position of every tab per workspace, and restores it when you switch workspaces.
 
 ## Running code
@@ -47,11 +51,13 @@ OBSIDIAN_PLUGINS_DIR="/path/to/vault/.obsidian/plugins" npm run build
 
 When the folder does not exist, the build still runs and skips the copy.
 
-`code-extension` has three sets of tests. The second and the third use the real language servers, and the third also a browser and Obsidian's own style sheet, so `PLAYWRIGHT_CORE` names the folder of `playwright-core`.
+`structured-outline` and `code-extension` have tests that need nothing else installed:
 
 ```bash
 npm test
 ```
+
+`code-extension` has two more sets of tests. Both use the real language servers, and the second also uses a browser and Obsidian's own style sheet, so `PLAYWRIGHT_CORE` names the folder of `playwright-core`.
 
 ```bash
 npm run test:lsp
