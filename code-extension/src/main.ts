@@ -9,7 +9,10 @@ import { createOutputPanel, type OutputPanel } from "./output";
 import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal";
 import { DEFAULT_COMMANDS, endSession, endSessionsWhere, hasSession, runBlock, runInSession, stopAllProcesses, type RunEvent, type RunHandle } from "./runner";
 
+type ColorTheme = "auto" | "light" | "dark";
+
 interface Settings {
+  colorTheme: ColorTheme;
   keepIndent: boolean;
   indentAfterColon: boolean;
   indentAfterBracket: boolean;
@@ -29,6 +32,7 @@ interface Settings {
 }
 
 const DEFAULT_SETTINGS: Settings = {
+  colorTheme: "auto",
   keepIndent: true,
   indentAfterColon: true,
   indentAfterBracket: true,
@@ -90,6 +94,19 @@ class CodeExtensionSettingTab extends PluginSettingTab {
     const { settings } = this.plugin;
     this.containerEl.empty();
     new Setting(this.containerEl).setName("Code blocks").setHeading();
+    new Setting(this.containerEl)
+      .setName("Color theme")
+      .setDesc("Follow Obsidian switches between Winter is Coming (light) and One Dark Pro (dark) with your Obsidian theme.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("auto", "Follow Obsidian")
+          .addOption("light", "Light (Winter is Coming)")
+          .addOption("dark", "Dark (One Dark Pro)")
+          .setValue(settings.colorTheme)
+          .onChange(async (value) => {
+            settings.colorTheme = value === "light" || value === "dark" ? value : "auto";
+            await this.plugin.saveSettings();
+          }));
     this.addToggle("showHeader", "Show the file name in reading view", "A block whose fence line has title=\"two_sum.py\" shows that name above the code.");
     this.addToggle("showLineNumbers", "Show line numbers", "Numbers the lines of each code block in reading view and in the editor.");
 
@@ -156,7 +173,29 @@ export default class CodeExtension extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    this.applyColorTheme();
     this.refreshOpenNotes();
+  }
+
+  isDarkCodeTheme(): boolean {
+    if (this.settings.colorTheme === "dark") return true;
+    if (this.settings.colorTheme === "light") return false;
+    return document.body.classList.contains("theme-dark");
+  }
+
+  applyColorTheme(): void {
+    const bodies = new Set<HTMLElement>([document.body]);
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      bodies.add(leaf.view.containerEl.ownerDocument.body);
+    });
+    for (const body of bodies) {
+      body.classList.toggle("code-extension-theme-light", this.settings.colorTheme === "light");
+      body.classList.toggle("code-extension-theme-dark", this.settings.colorTheme === "dark");
+    }
+    const isDark = this.isDarkCodeTheme();
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (leaf.view instanceof TerminalView) leaf.view.applyTheme(isDark);
+    });
   }
 
   // Redraws reading views and editor decorations so they pick up a changed setting or a changed run.
@@ -413,7 +452,11 @@ export default class CodeExtension extends Plugin {
 
   async onload(): Promise<void> {
     const saved = (await this.loadData()) as Partial<Settings> | null;
-    this.settings = { ...DEFAULT_SETTINGS, ...saved, commands: { ...DEFAULT_COMMANDS, ...saved?.commands } };
+    const colorTheme: ColorTheme = saved?.colorTheme === "light" || saved?.colorTheme === "dark" ? saved.colorTheme : "auto";
+    this.settings = { ...DEFAULT_SETTINGS, ...saved, colorTheme, commands: { ...DEFAULT_COMMANDS, ...saved?.commands } };
+    this.applyColorTheme();
+    this.registerEvent(this.app.workspace.on("css-change", () => this.applyColorTheme()));
+    this.registerEvent(this.app.workspace.on("window-open", () => this.applyColorTheme()));
     this.addSettingTab(new CodeExtensionSettingTab(this.app, this));
     this.registerMarkdownPostProcessor(highlightRenderedCode);
     this.registerMarkdownPostProcessor((el, context) => decorateRenderedBlocks(this, el, context));
@@ -447,7 +490,7 @@ export default class CodeExtension extends Plugin {
       const adapter = this.app.vault.adapter;
       if (adapter instanceof FileSystemAdapter) TerminalView.cwd = adapter.getBasePath();
       TerminalView.python = this.settings.pythonPath || "python3";
-      this.registerView(TERMINAL_VIEW_TYPE, (leaf) => new TerminalView(leaf));
+      this.registerView(TERMINAL_VIEW_TYPE, (leaf) => new TerminalView(leaf, () => this.isDarkCodeTheme()));
       this.addCommand({ id: "open-terminal", name: "Open a terminal", callback: () => void this.openTerminal() });
     }
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
@@ -474,6 +517,13 @@ export default class CodeExtension extends Plugin {
   onunload(): void {
     stopAllProcesses();
     this.restoreToggleComment?.();
+    const bodies = new Set<HTMLElement>([document.body]);
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      bodies.add(leaf.view.containerEl.ownerDocument.body);
+    });
+    for (const body of bodies) {
+      body.classList.remove("code-extension-theme-light", "code-extension-theme-dark");
+    }
     for (const record of this.runs) record.panel.remove();
     this.runs.clear();
     this.refreshOpenNotes();

@@ -1,13 +1,29 @@
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import type { ChildProcessWithoutNullStreams } from "child_process";
-import { ItemView } from "obsidian";
+import { ItemView, type WorkspaceLeaf } from "obsidian";
 import oneDarkPro from "./OneDark-Pro.json";
+import winterIsComingLight from "./winter-is-coming-light.json";
 import ptyHelper from "./pty_helper.py";
 import { startProcess, stopProcess } from "./runner";
 import type { Writable } from "stream";
 
 export const TERMINAL_VIEW_TYPE = "code-extension-terminal";
+
+function buildTerminalTheme(isDark: boolean): ITheme {
+  const colors = isDark ? oneDarkPro.colors : winterIsComingLight.colors;
+  return {
+    background: colors["terminal.background"],
+    foreground: colors["terminal.foreground"],
+    cursor: isDark ? oneDarkPro.colors["editorCursor.foreground"] : winterIsComingLight.colors["terminalCursor.foreground"],
+    selectionBackground: colors["terminal.selectionBackground"],
+    black: colors["terminal.ansiBlack"], red: colors["terminal.ansiRed"], green: colors["terminal.ansiGreen"], yellow: colors["terminal.ansiYellow"],
+    blue: colors["terminal.ansiBlue"], magenta: colors["terminal.ansiMagenta"], cyan: colors["terminal.ansiCyan"], white: colors["terminal.ansiWhite"],
+    brightBlack: colors["terminal.ansiBrightBlack"], brightRed: colors["terminal.ansiBrightRed"], brightGreen: colors["terminal.ansiBrightGreen"],
+    brightYellow: colors["terminal.ansiBrightYellow"], brightBlue: colors["terminal.ansiBrightBlue"], brightMagenta: colors["terminal.ansiBrightMagenta"],
+    brightCyan: colors["terminal.ansiBrightCyan"], brightWhite: colors["terminal.ansiBrightWhite"],
+  };
+}
 
 // A shell in an Obsidian pane. xterm.js draws it, and pty_helper.py gives the shell a terminal to talk to.
 export class TerminalView extends ItemView {
@@ -19,6 +35,14 @@ export class TerminalView extends ItemView {
   terminal: Terminal | undefined;
   resizeObserver: ResizeObserver | undefined;
   isClosed = false;
+
+  constructor(leaf: WorkspaceLeaf, private isDarkTheme: () => boolean) {
+    super(leaf);
+  }
+
+  applyTheme(isDark: boolean): void {
+    if (this.terminal) this.terminal.options.theme = buildTerminalTheme(isDark);
+  }
 
   getViewType(): string {
     return TERMINAL_VIEW_TYPE;
@@ -35,24 +59,13 @@ export class TerminalView extends ItemView {
   async onOpen(): Promise<void> {
     this.contentEl.empty();
     this.contentEl.addClass("code-extension-terminal");
-    const colors = oneDarkPro.colors;
     const terminal = new Terminal({
       fontFamily: getComputedStyle(document.body).getPropertyValue("--font-monospace") || "Menlo, monospace",
       fontSize: 13,
       cursorBlink: true,
       // Lets Option+key type characters such as Option+3 for #, as Terminal.app does by default.
       macOptionIsMeta: false,
-      theme: {
-        background: colors["terminal.background"],
-        foreground: colors["terminal.foreground"],
-        cursor: colors["editorCursor.foreground"],
-        selectionBackground: colors["terminal.selectionBackground"],
-        black: colors["terminal.ansiBlack"], red: colors["terminal.ansiRed"], green: colors["terminal.ansiGreen"], yellow: colors["terminal.ansiYellow"],
-        blue: colors["terminal.ansiBlue"], magenta: colors["terminal.ansiMagenta"], cyan: colors["terminal.ansiCyan"], white: colors["terminal.ansiWhite"],
-        brightBlack: colors["terminal.ansiBrightBlack"], brightRed: colors["terminal.ansiBrightRed"], brightGreen: colors["terminal.ansiBrightGreen"],
-        brightYellow: colors["terminal.ansiBrightYellow"], brightBlue: colors["terminal.ansiBrightBlue"], brightMagenta: colors["terminal.ansiBrightMagenta"],
-        brightCyan: colors["terminal.ansiBrightCyan"], brightWhite: colors["terminal.ansiBrightWhite"],
-      },
+      theme: buildTerminalTheme(this.isDarkTheme()),
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);

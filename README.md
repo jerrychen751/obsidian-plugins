@@ -3,7 +3,7 @@
 Plugins I wrote for my own Obsidian vault. Each folder is one plugin.
 
 - `code-extension`: makes code blocks work more like an editor.
-    - Highlights with the One Dark Pro theme and the grammars VS Code uses, through [Shiki](https://shiki.style).
+    - Highlights with Winter is Coming (light) and One Dark Pro (dark) using the grammars VS Code uses, through [Shiki](https://shiki.style), following Obsidian's theme by default.
     - Adds line numbers, auto-indent, Tab and Shift+Tab, and a comment shortcut inside code blocks.
     - Runs Python, JavaScript, TypeScript, shell and C++ blocks and shows the output under the block. Python blocks in one note share a session, so variables carry over.
     - Opens a terminal pane.
@@ -36,4 +36,4 @@ When the folder does not exist, the build still runs and skips the copy.
 
 ## Credits
 
-`code-extension/src/OneDark-Pro.json` is the theme file from [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro), copied unchanged under its MIT license, which is in `code-extension/src/OneDark-Pro.LICENSE`. The copy icon drawn in `code-extension/styles.css` is from [Lucide](https://lucide.dev), under its ISC license. Everything else is under the MIT license in `LICENSE`.
+`code-extension/src/OneDark-Pro.json` is the theme file from [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro), copied unchanged under its MIT license, which is in `code-extension/src/OneDark-Pro.LICENSE`. `code-extension/src/winter-is-coming-light.json` is the light theme file from [johnpapa/vscode-winteriscoming](https://github.com/johnpapa/vscode-winteriscoming), copied unchanged under its MIT license, which is in `code-extension/src/winter-is-coming-light.LICENSE`. The copy icon drawn in `code-extension/styles.css` is from [Lucide](https://lucide.dev), under its ISC license. Everything else is under the MIT license in `LICENSE`.

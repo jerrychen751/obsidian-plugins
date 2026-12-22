@@ -1,77 +1,139 @@
 /* Background, cursor, and selection for every code block, plus fallback token colors for languages
-   the bundled grammars do not cover. One Dark Pro, taken from the theme's VS Code file (Binaryify/OneDark-Pro, themes/OneDark-Pro.json).
-   Scoped to fenced code blocks so inline code keeps the vault theme's look.
+   the bundled grammars do not cover. Light mode uses Winter is Coming Light; dark mode uses One Dark Pro.
+   Scoped to fenced code blocks so inline code and saved outputs keep the vault theme's look.
    Reading view uses Prism classes (.token.*); live preview and source mode use CodeMirror 5 classes (.cm-*). */
-.markdown-rendered pre,
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *),
 .markdown-source-view.mod-cm6 .HyperMD-codeblock {
-  --odp-fg: #abb2bf;
-  --odp-bg: #282c34;
-  --odp-comment: #7f848e;
-  --odp-quote: #5c6370;
-  --odp-red: #e06c75;
-  --odp-orange: #d19a66;
-  --odp-yellow: #e5c07b;
-  --odp-green: #98c379;
-  --odp-cyan: #56b6c2;
-  --odp-blue: #61afef;
-  --odp-purple: #c678dd;
+  color-scheme: light;
+  --ce-fg: #002339;
+  --ce-bg: #f6f8fa;
+  --ce-border-width: 1px;
+  --ce-border-color: #e4e8ee;
+  --ce-comment: #357b42;
+  --ce-quote: #87429a;
+  --ce-keyword: #0991b6;
+  --ce-operator: #7b30d0;
+  --ce-string: #a44185;
+  --ce-number: #174781;
+  --ce-function: #b1108e;
+  --ce-class: #1172c7;
+  --ce-tag: #0444ac;
+  --ce-attr: #df8618;
+  --ce-variable: #2f86d2;
+  --ce-builtin: #dc3eb7;
+  --ce-punctuation: #3e3e3e;
+  --ce-inserted: #22863a;
+  --ce-deleted: #b31d28;
+  --ce-muted: #5f7e97;
+  --ce-line-number: #6e8ca5;
+  --ce-caret: #2f86d2;
+  --ce-selection: #cee1f099;
+  --ce-hover-bg: rgba(0, 35, 57, 0.08);
+  --ce-icon-hover-bg: rgba(0, 35, 57, 0.1);
+  --ce-hover-fg: #002339;
+  --ce-run-hover: #22863a;
+  --ce-dark-italic: normal;
+  --ce-light-bold: bold;
+  --ce-dark-bold: inherit;
+  --ce-light-underline: underline;
+  --ce-dark-underline: none;
+  --ce-light-strike: line-through;
 
   /* Obsidian's own code rules read these, so overriding them recolors its defaults too. */
-  --code-background: var(--odp-bg);
-  --code-normal: var(--odp-fg);
-  --code-comment: var(--odp-comment);
-  --code-function: var(--odp-blue);
-  --code-important: var(--odp-purple);
-  --code-keyword: var(--odp-purple);
-  --code-operator: var(--odp-cyan);
-  --code-property: var(--odp-red);
-  --code-punctuation: var(--odp-fg);
-  --code-string: var(--odp-green);
-  --code-tag: var(--odp-red);
-  --code-value: var(--odp-orange);
-  --text-selection: #67769660;
-  color: var(--odp-fg);
+  --code-background: var(--ce-bg);
+  --code-border-width: var(--ce-border-width);
+  --code-border-color: var(--ce-border-color);
+  --code-normal: var(--ce-fg);
+  --code-comment: var(--ce-comment);
+  --code-function: var(--ce-function);
+  --code-important: var(--ce-keyword);
+  --code-keyword: var(--ce-keyword);
+  --code-operator: var(--ce-operator);
+  --code-property: var(--ce-variable);
+  --code-punctuation: var(--ce-punctuation);
+  --code-string: var(--ce-string);
+  --code-tag: var(--ce-tag);
+  --code-value: var(--ce-number);
+  --text-selection: var(--ce-selection);
+  color: var(--ce-fg);
 }
 
-/* The editor's caret is the browser's own, so it follows caret-color on the line it sits in.
-   #528bff is the theme's editorCursor.foreground. */
+:is(body.theme-dark:not(.code-extension-theme-light), body.code-extension-theme-dark)
+  :is(.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *), .markdown-source-view.mod-cm6 .HyperMD-codeblock) {
+  color-scheme: dark;
+  --ce-fg: #abb2bf;
+  --ce-bg: #282c34;
+  --ce-border-width: 0px;
+  --ce-border-color: transparent;
+  --ce-comment: #7f848e;
+  --ce-quote: #5c6370;
+  --ce-keyword: #c678dd;
+  --ce-operator: #56b6c2;
+  --ce-string: #98c379;
+  --ce-number: #d19a66;
+  --ce-function: #61afef;
+  --ce-class: #e5c07b;
+  --ce-tag: #e06c75;
+  --ce-attr: #d19a66;
+  --ce-variable: #e06c75;
+  --ce-builtin: #56b6c2;
+  --ce-punctuation: #abb2bf;
+  --ce-inserted: #98c379;
+  --ce-deleted: #e06c75;
+  --ce-muted: #7f848e;
+  --ce-line-number: #495162;
+  --ce-caret: #528bff;
+  --ce-selection: #67769660;
+  --ce-hover-bg: rgba(255, 255, 255, 0.08);
+  --ce-icon-hover-bg: #3e4451;
+  --ce-hover-fg: #d7dae0;
+  --ce-run-hover: #98c379;
+  --ce-dark-italic: italic;
+  --ce-light-bold: inherit;
+  --ce-dark-bold: bold;
+  --ce-light-underline: none;
+  --ce-dark-underline: underline;
+  --ce-light-strike: none;
+}
+
+/* The editor's caret is the browser's own, so it follows caret-color on the line it sits in. */
 .markdown-source-view.mod-cm6 .HyperMD-codeblock {
-  caret-color: #528bff;
+  caret-color: var(--ce-caret);
 }
 
-.markdown-rendered pre ::selection {
-  background-color: #67769660;
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *) ::selection {
+  background-color: var(--ce-selection);
 }
 
-.markdown-rendered pre > button.copy-code-button,
+.markdown-rendered pre:not(.code-extension-saved-output) > button.copy-code-button,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .code-block-flair {
-  color: var(--odp-comment);
+  color: var(--ce-muted);
 }
 
-.markdown-rendered pre > button.copy-code-button:hover,
+.markdown-rendered pre:not(.code-extension-saved-output) > button.copy-code-button:hover,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .code-block-flair:hover {
-  color: var(--odp-fg);
-  background-color: rgba(255, 255, 255, 0.08);
+  color: var(--ce-hover-fg);
+  background-color: var(--ce-hover-bg);
 }
 
 /* Reading view (Prism) */
 
-/* VS Code colors plain identifiers red in these languages and plain CSS values orange. Prism leaves
-   that text untokenized, so it takes the block's base color. */
+/* VS Code colors plain identifiers as variables in these languages and plain CSS values as numbers.
+   Prism leaves that text untokenized, so it takes the block's base color. */
 .markdown-rendered pre code:is(.language-javascript, .language-js, .language-jsx, .language-typescript, .language-ts, .language-tsx, .language-java, .language-rust) {
-  color: var(--odp-red);
+  color: var(--ce-variable);
 }
 
 .markdown-rendered pre code:is(.language-css, .language-scss, .language-less) {
-  color: var(--odp-orange);
+  color: var(--ce-number);
 }
 
 .markdown-rendered pre .token.comment,
 .markdown-rendered pre .token.prolog,
 .markdown-rendered pre .token.cdata,
 .markdown-rendered pre .token.shebang.important {
-  color: var(--odp-comment);
-  font-style: italic;
+  color: var(--ce-comment);
+  font-style: var(--ce-dark-italic);
 }
 
 .markdown-rendered pre .token.punctuation,
@@ -79,7 +141,7 @@
 .markdown-rendered pre .token.attr-equals,
 .markdown-rendered pre .token.doctype,
 .markdown-rendered pre .token.interpolation {
-  color: var(--odp-fg);
+  color: var(--ce-punctuation);
 }
 
 .markdown-rendered pre .token.keyword,
@@ -90,7 +152,7 @@
 .markdown-rendered pre .token.directive-hash,
 .markdown-rendered pre .token.arrow,
 .markdown-rendered pre .token.interpolation-punctuation {
-  color: var(--odp-purple);
+  color: var(--ce-keyword);
 }
 
 .markdown-rendered pre .token.string,
@@ -98,11 +160,14 @@
 .markdown-rendered pre .token.template-string,
 .markdown-rendered pre .token.attr-value,
 .markdown-rendered pre .token.attr-value .token.punctuation,
-.markdown-rendered pre .token.inserted,
 .markdown-rendered pre .token.code,
 .markdown-rendered pre .token.code-snippet,
 .markdown-rendered pre .token.equation {
-  color: var(--odp-green);
+  color: var(--ce-string);
+}
+
+.markdown-rendered pre .token.inserted {
+  color: var(--ce-inserted);
 }
 
 .markdown-rendered pre .token.number,
@@ -110,10 +175,13 @@
 .markdown-rendered pre .token.constant,
 .markdown-rendered pre .token.null,
 .markdown-rendered pre .token.nil,
-.markdown-rendered pre .token.attr-name,
 .markdown-rendered pre .token.hexcode,
 .markdown-rendered pre .token.doctype .token.name {
-  color: var(--odp-orange);
+  color: var(--ce-number);
+}
+
+.markdown-rendered pre .token.attr-name {
+  color: var(--ce-attr);
 }
 
 .markdown-rendered pre .token.function,
@@ -121,38 +189,47 @@
 .markdown-rendered pre .token.macro-name,
 .markdown-rendered pre .token.decorator,
 .markdown-rendered pre .token.annotation {
-  color: var(--odp-blue);
+  color: var(--ce-function);
 }
 
 .markdown-rendered pre .token.class-name,
 .markdown-rendered pre .token.namespace,
 .markdown-rendered pre .token.maybe-class-name,
 .markdown-rendered pre .token.lifetime-annotation {
-  color: var(--odp-yellow);
+  color: var(--ce-class);
   opacity: 1;
 }
 
-.markdown-rendered pre .token.builtin,
+.markdown-rendered pre .token.builtin {
+  color: var(--ce-builtin);
+}
+
 .markdown-rendered pre .token.operator,
 .markdown-rendered pre .token.regex,
 .markdown-rendered pre .token.escape,
 .markdown-rendered pre .token.symbol {
-  color: var(--odp-cyan);
+  color: var(--ce-operator);
+}
+
+.markdown-rendered pre .token.tag,
+.markdown-rendered pre .token.doctype .token.doctype-tag {
+  color: var(--ce-tag);
+}
+
+.markdown-rendered pre .token.deleted {
+  color: var(--ce-deleted);
 }
 
 .markdown-rendered pre .token.property,
-.markdown-rendered pre .token.tag,
-.markdown-rendered pre .token.doctype .token.doctype-tag,
 .markdown-rendered pre .token.variable,
 .markdown-rendered pre .token.parameter,
 .markdown-rendered pre .token.entity,
 .markdown-rendered pre .token.unit,
-.markdown-rendered pre .token.deleted,
 .markdown-rendered pre .token.title {
-  color: var(--odp-red);
+  color: var(--ce-variable);
 }
 
-/* The theme sets italic only on comments, parameters, JSX attribute names, and Markdown emphasis, and bold nowhere. */
+/* One Dark Pro sets italic only on comments, parameters, JSX attribute names, and Markdown emphasis; light mode omits italics. */
 .markdown-rendered pre .token.important,
 .markdown-rendered pre .token.bold,
 .markdown-rendered pre .token.title {
@@ -161,37 +238,37 @@
 
 .markdown-rendered pre .token.parameter,
 .markdown-rendered pre :is(.language-jsx, .language-tsx) .token.attr-name {
-  font-style: italic;
+  font-style: var(--ce-dark-italic);
 }
 
 /* Per-language departures. */
 
 /* A C preprocessor line is one macro token; only the directive and the defined name are colored. */
 .markdown-rendered pre .token.macro {
-  color: var(--odp-fg);
+  color: var(--ce-fg);
 }
 
 .markdown-rendered pre .language-rust .token.macro {
-  color: var(--odp-blue);
+  color: var(--ce-function);
 }
 
 .markdown-rendered pre .language-rust .token.attribute {
-  color: var(--odp-fg);
+  color: var(--ce-fg);
 }
 
 .markdown-rendered pre :is(.language-c, .language-cpp) .token.operator,
 .markdown-rendered pre .language-go .token.builtin {
-  color: var(--odp-purple);
+  color: var(--ce-keyword);
 }
 
 .markdown-rendered pre :is(.language-typescript, .language-ts, .language-tsx) .token.builtin,
 .markdown-rendered pre .language-java .token.annotation {
-  color: var(--odp-yellow);
+  color: var(--ce-class);
 }
 
 .markdown-rendered pre .language-json .token.operator,
 .markdown-rendered pre :is(.language-css, .language-scss, .language-less) .token.property {
-  color: var(--odp-fg);
+  color: var(--ce-fg);
 }
 
 .markdown-rendered pre .language-json :is(.token.boolean, .token.null),
@@ -199,56 +276,56 @@
 .markdown-rendered pre :is(.language-bash, .language-shell, .language-sh, .language-zsh) .token.function,
 .markdown-rendered pre :is(.language-latex, .language-tex) .token.function,
 .markdown-rendered pre .token.selector :is(.token.pseudo-class, .token.pseudo-element) {
-  color: var(--odp-cyan);
+  color: var(--ce-operator);
 }
 
 .markdown-rendered pre :is(.language-bash, .language-shell, .language-sh, .language-zsh) .token.parameter {
-  color: var(--odp-orange);
+  color: var(--ce-number);
   font-style: normal;
 }
 
 .markdown-rendered pre :is(.language-yaml, .language-yml, .language-toml) .token.key,
 .markdown-rendered pre :is(.language-latex, .language-tex) .token.keyword,
 .markdown-rendered pre .token.selector {
-  color: var(--odp-red);
+  color: var(--ce-variable);
 }
 
 .markdown-rendered pre .token.selector .token.class {
-  color: var(--odp-orange);
+  color: var(--ce-number);
 }
 
 .markdown-rendered pre .token.selector .token.id {
-  color: var(--odp-blue);
+  color: var(--ce-function);
 }
 
 .markdown-rendered pre .token.selector .token.combinator {
-  color: var(--odp-purple);
+  color: var(--ce-keyword);
 }
 
 .markdown-rendered pre :is(.language-markdown, .language-md) .token.bold .token.content {
-  color: var(--odp-orange);
+  color: var(--ce-number);
 }
 
 .markdown-rendered pre :is(.language-markdown, .language-md) .token.italic {
-  color: var(--odp-purple);
-  font-style: italic;
+  color: var(--ce-keyword);
+  font-style: var(--ce-dark-italic);
 }
 
 .markdown-rendered pre :is(.language-markdown, .language-md) .token.url > .token.content {
-  color: var(--odp-blue);
+  color: var(--ce-function);
 }
 
 .markdown-rendered pre :is(.language-markdown, .language-md) .token.url > .token.url {
-  color: var(--odp-purple);
+  color: var(--ce-keyword);
   text-decoration: underline;
 }
 
 .markdown-rendered pre :is(.language-markdown, .language-md) .token.list.punctuation {
-  color: var(--odp-red);
+  color: var(--ce-variable);
 }
 
 .markdown-rendered pre :is(.language-markdown, .language-md) .token.blockquote.punctuation {
-  color: var(--odp-quote);
+  color: var(--ce-quote);
 }
 
 /* Live preview and source mode (CodeMirror 5 modes inside CodeMirror 6).
@@ -256,64 +333,73 @@
    language. Where VS Code differs by language, the color below is the one that fits C, C++, Python,
    and JavaScript. */
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-comment {
-  color: var(--odp-comment);
-  font-style: italic;
+  color: var(--ce-comment);
+  font-style: var(--ce-dark-italic);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-formatting-code-block,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock-begin,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock-end {
-  color: var(--odp-comment);
+  color: var(--ce-muted);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-keyword,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-meta,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-type,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-url {
-  color: var(--odp-purple);
+  color: var(--ce-keyword);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-em {
-  color: var(--odp-purple);
-  font-style: italic;
+  color: var(--ce-keyword);
+  font-style: var(--ce-dark-italic);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-string,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-string-2 {
-  color: var(--odp-green);
+  color: var(--ce-string);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-number,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-atom,
-.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-attribute,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-qualifier,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-strong {
-  color: var(--odp-orange);
+  color: var(--ce-number);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-attribute {
+  color: var(--ce-attr);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-def,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-link {
-  color: var(--odp-blue);
+  color: var(--ce-function);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable-3 {
-  color: var(--odp-yellow);
+  color: var(--ce-class);
 }
 
-.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-builtin,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-builtin {
+  color: var(--ce-builtin);
+}
+
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-operator {
-  color: var(--odp-cyan);
+  color: var(--ce-operator);
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-tag {
+  color: var(--ce-tag);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable-2,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-property,
-.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-tag,
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-header {
-  color: var(--odp-red);
+  color: var(--ce-variable);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-quote {
-  color: var(--odp-quote);
+  color: var(--ce-quote);
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-header,
@@ -321,13 +407,20 @@
   font-weight: inherit;
 }
 
-.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable,
-.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-punctuation,
-.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-bracket {
-  color: var(--odp-fg);
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-variable {
+  color: var(--ce-fg);
 }
 
-/* Where the plugin's own highlighter colored a token, its inline color replaces Obsidian's token classes. */
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-punctuation,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .cm-bracket {
+  color: var(--ce-punctuation);
+}
+
+/* Where the plugin's own highlighter colored a token, its inline style replaces Obsidian's token classes. */
+.markdown-source-view.mod-cm6 .HyperMD-codeblock .code-extension-token {
+  font-style: normal;
+}
+
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .code-extension-token [class*="cm-"] {
   color: inherit;
   font-style: inherit;
@@ -338,7 +431,7 @@
 
 .markdown-rendered pre > .code-extension-title {
   margin: -0.2em 0 0.7em;
-  color: #7f848e;
+  color: var(--ce-muted);
   font-family: var(--font-interface);
   font-size: 0.78em;
   line-height: 1.4;
@@ -357,13 +450,13 @@ button.code-extension-icon {
   border-radius: 4px;
   background: transparent;
   box-shadow: none;
-  color: #7f848e;
+  color: var(--ce-muted, var(--text-muted));
   cursor: pointer;
 }
 
 button.code-extension-icon:hover {
-  background: #3e4451;
-  color: #d7dae0;
+  background: var(--ce-icon-hover-bg, var(--background-modifier-hover));
+  color: var(--ce-hover-fg, var(--text-normal));
 }
 
 button.code-extension-icon .svg-icon {
@@ -372,7 +465,7 @@ button.code-extension-icon .svg-icon {
 }
 
 button.code-extension-run:hover {
-  color: #98c379;
+  color: var(--ce-run-hover);
 }
 
 /* Run takes the top right corner in both views, and Obsidian's copy control moves one place to the left. */
@@ -411,7 +504,7 @@ button.code-extension-run:hover {
   content: "";
   position: absolute;
   inset: 0;
-  background-color: #d7dae0;
+  background-color: var(--ce-hover-fg);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E") center / 14px no-repeat;
 }
 
@@ -431,7 +524,7 @@ button.code-extension-run:hover {
   position: absolute;
   left: 0;
   width: 2.2em;
-  color: #495162;
+  color: var(--ce-line-number);
   text-align: right;
   user-select: none;
 }
@@ -446,7 +539,7 @@ button.code-extension-run:hover {
   position: absolute;
   left: 0.6em;
   width: 2.2em;
-  color: #495162;
+  color: var(--ce-line-number);
   text-align: right;
   user-select: none;
 }
@@ -454,7 +547,7 @@ button.code-extension-run:hover {
 .code-extension-output {
   margin: 0 0 1em;
   padding: 0.2em 0 0.5em;
-  color: #abb2bf;
+  color: var(--text-normal);
   font-size: var(--code-size);
 }
 
@@ -463,14 +556,14 @@ button.code-extension-run:hover {
   align-items: center;
   gap: 0.4em;
   height: 24px;
-  color: #7f848e;
+  color: var(--text-muted);
   font-family: var(--font-interface);
   font-size: 0.75rem;
 }
 
 .code-extension-output-status .code-extension-state {
   display: inline-flex;
-  color: #98c379;
+  color: var(--color-green);
 }
 
 .code-extension-output-status .code-extension-state .svg-icon {
@@ -479,12 +572,12 @@ button.code-extension-run:hover {
 }
 
 .code-extension-output.is-running .code-extension-state {
-  color: #61afef;
+  color: var(--color-blue);
   animation: code-extension-spin 1s linear infinite;
 }
 
 .code-extension-output.is-failed .code-extension-state {
-  color: #e06c75;
+  color: var(--color-red);
 }
 
 @keyframes code-extension-spin {
@@ -552,6 +645,12 @@ button.code-extension-run:hover {
   box-sizing: border-box;
   padding: 8px 4px 4px 10px;
   overflow: hidden;
+  color-scheme: light;
+  background: #ffffff;
+}
+
+:is(body.theme-dark:not(.code-extension-theme-light), body.code-extension-theme-dark) .code-extension-terminal {
+  color-scheme: dark;
   background: #282c34;
 }
 

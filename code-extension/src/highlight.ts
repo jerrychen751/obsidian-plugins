@@ -34,8 +34,9 @@ import tsx from "@shikijs/langs/tsx";
 import typescript from "@shikijs/langs/typescript";
 import xml from "@shikijs/langs/xml";
 import yaml from "@shikijs/langs/yaml";
-// The theme file VS Code loads, copied unchanged from Binaryify/OneDark-Pro (themes/OneDark-Pro.json, MIT license).
+// The theme files VS Code loads: Binaryify/OneDark-Pro (MIT) for dark mode and Winter is Coming Light (MIT) for light mode.
 import oneDarkPro from "./OneDark-Pro.json";
+import winterIsComingLight from "./winter-is-coming-light.json";
 
 const LANGUAGES: LanguageRegistration[] = [
   bash, c, cpp, csharp, css, diff, docker, go, html, ini, java, javascript, json, jsonc, jsx, kotlin, latex, lua, make,
@@ -56,7 +57,8 @@ export function findRunGrammar(language: string): string | undefined {
   return language === "console" ? undefined : GRAMMAR_BY_FENCE.get(language);
 }
 
-const FOREGROUND = oneDarkPro.colors["editor.foreground"].toLowerCase();
+const LIGHT_FOREGROUND = (winterIsComingLight.tokenColors[0]?.settings.foreground ?? "#002339").toLowerCase();
+const DARK_FOREGROUND = oneDarkPro.colors["editor.foreground"].toLowerCase();
 
 let loading: Promise<HighlighterCore> | undefined;
 // Set once loading finishes, so the editor, which must answer synchronously, can skip the promise.
@@ -65,8 +67,8 @@ let highlighter: HighlighterCore | undefined;
 // The first call builds the highlighter; later calls return the same promise.
 function loadHighlighter(): Promise<HighlighterCore> {
   loading ??= createHighlighterCore({
-    // A JSON import types "type": "dark" as a plain string, which the theme type rejects, hence the double cast.
-    themes: [oneDarkPro as unknown as ThemeRegistration],
+    // A JSON import types "type" as a plain string, which the theme type rejects, hence the double cast.
+    themes: [winterIsComingLight as unknown as ThemeRegistration, oneDarkPro as unknown as ThemeRegistration],
     langs: LANGUAGES,
     // Oniguruma is the regex engine VS Code runs these grammars on, so tokens split the same way.
     engine: createOnigurumaEngine(import("shiki/wasm")),
@@ -80,7 +82,11 @@ function tokenize(core: HighlighterCore, grammar: string, code: string): ThemedT
   const key = grammar + "\n" + code;
   let lines = tokenCache.get(key);
   if (!lines) {
-    lines = core.codeToTokensBase(code, { lang: grammar, theme: oneDarkPro.name });
+    lines = core.codeToTokens(code, {
+      lang: grammar,
+      themes: { light: winterIsComingLight.name, dark: oneDarkPro.name },
+      defaultColor: false,
+    }).tokens;
     // A Map iterates in insertion order, so the first key is the oldest entry.
     if (tokenCache.size >= 200) tokenCache.delete(tokenCache.keys().next().value!);
     tokenCache.set(key, lines);
@@ -88,11 +94,27 @@ function tokenize(core: HighlighterCore, grammar: string, code: string): ThemedT
   return lines;
 }
 
-// Shiki packs font styles into bit flags: 1 italic, 2 bold, 4 underline.
 function buildTokenStyle(token: ThemedToken): string {
-  const style = token.fontStyle ?? 0;
-  return `color:${token.color ?? FOREGROUND}` +
-    (style & 1 ? ";font-style:italic" : "") + (style & 2 ? ";font-weight:bold" : "") + (style & 4 ? ";text-decoration:underline" : "");
+  const htmlStyle = token.htmlStyle;
+  const light = (htmlStyle?.["--shiki-light"] ?? LIGHT_FOREGROUND).toLowerCase();
+  const dark = (htmlStyle?.["--shiki-dark"] ?? DARK_FOREGROUND).toLowerCase();
+  let css = `color:light-dark(${light},${dark})`;
+  // Winter is Coming Light marks keywords, functions and variables italic; light mode omits italics to match the personal site.
+  if (htmlStyle?.["--shiki-dark-font-style"] === "italic") css += ";font-style:var(--ce-dark-italic)";
+  const isLightBold = htmlStyle?.["--shiki-light-font-weight"] === "bold";
+  const isDarkBold = htmlStyle?.["--shiki-dark-font-weight"] === "bold";
+  if (isLightBold && isDarkBold) css += ";font-weight:bold";
+  else if (isLightBold) css += ";font-weight:var(--ce-light-bold)";
+  else if (isDarkBold) css += ";font-weight:var(--ce-dark-bold)";
+  const lightDeco = htmlStyle?.["--shiki-light-text-decoration"];
+  const darkDeco = htmlStyle?.["--shiki-dark-text-decoration"];
+  const isLightUnderline = lightDeco === "underline";
+  const isDarkUnderline = darkDeco === "underline";
+  if (isLightUnderline && isDarkUnderline) css += ";text-decoration:underline";
+  else if (isLightUnderline) css += ";text-decoration:var(--ce-light-underline)";
+  else if (isDarkUnderline) css += ";text-decoration:var(--ce-dark-underline)";
+  if (lightDeco === "line-through") css += ";text-decoration:var(--ce-light-strike)";
+  return css;
 }
 
 // Reading view. Obsidian calls this for every rendered section of a note.
@@ -115,13 +137,8 @@ export function highlightRenderedCode(el: HTMLElement): void {
         const row = fragment.appendChild(document.createElement("span"));
         row.className = "code-extension-line";
         for (const token of line) {
-          const style = buildTokenStyle(token);
-          if (style === `color:${FOREGROUND}`) {
-            row.append(token.content);
-            continue;
-          }
           const span = document.createElement("span");
-          span.style.cssText = style;
+          span.style.cssText = buildTokenStyle(token);
           span.textContent = token.content;
           row.append(span);
         }
