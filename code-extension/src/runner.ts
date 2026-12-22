@@ -1,4 +1,4 @@
-import type { ChildProcessWithoutNullStreams } from "child_process";
+import type { ChildProcess, ChildProcessWithoutNullStreams } from "child_process";
 import sessionDriver from "./session_driver.py";
 
 export type RunEvent =
@@ -21,24 +21,58 @@ export const DEFAULT_COMMANDS: Record<string, string> = {
   cpp: "clang++ -std=c++23 {file} -o {file}.out && {file}.out",
 };
 
-const live = new Set<ChildProcessWithoutNullStreams>();
+const live = new Set<ChildProcess>();
 
 // Node modules load inside the functions that need them: a top-level import would run on a phone, where they do not exist.
 function loadChildProcess(): typeof import("child_process") {
   return require("child_process") as typeof import("child_process");
 }
 let shellPath: Promise<string> | undefined;
+let isShuttingDown = false;
 
-// An app opened from the Dock gets a short PATH without Homebrew or nvm, so the login shell is asked for its own, once.
-function loadShellPath(): Promise<string> {
-  shellPath ??= new Promise((resolve) => {
-    loadChildProcess().execFile("/bin/zsh", ["-lic", "echo __PATH__$PATH"], { timeout: 5000, killSignal: "SIGKILL" }, (error, stdout) => {
-      const found = /__PATH__(.*)/.exec(stdout)?.[1];
-      resolve(!error && found ? found : (process.env.PATH ?? "/usr/bin:/bin"));
-    // An interactive zsh ignores SIGTERM, and a startup file that waits for input would hold every run, so it gets SIGKILL and no input.
-    }).stdin?.end();
+// Asks the login shell for its PATH, and again a minute after it gave none.
+function askShellForPath(): Promise<string> {
+  return new Promise((resolve) => {
+    // A startup file that waits for input would hold every run, so it gets none. A program that it starts can hang too, and ends with the group of the shell.
+    const shell = loadChildProcess().spawn("/bin/zsh", ["-lic", "echo __PATH__$PATH"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    live.add(shell);
+    const timer = window.setTimeout(() => {
+      // An interactive zsh ignores SIGTERM.
+      signalGroup(shell, "SIGKILL");
+      // A daemon that a startup file started is in no group of the shell, and "close" would wait for it as long as it keeps the output open.
+      shell.stdout.destroy();
+    }, 20_000);
+    let output = "";
+    let found: string | undefined;
+    shell.stdout.setEncoding("utf8").on("data", (text: string) => {
+      // The PATH comes last, so what a startup file prints before it is not kept.
+      output = (output + text).slice(-100_000);
+      found = /__PATH__(.+)\n/.exec(output)?.[1];
+      if (!found) return;
+      shell.stdout.destroy();
+      resolve(found);
+    });
+    // "close" follows, also when the shell could not start.
+    shell.on("error", () => undefined);
+    shell.on("close", (code, signal) => {
+      window.clearTimeout(timer);
+      live.delete(shell);
+      if (found) return;
+      console.error(`Code Extension: the login shell gave no PATH, so programs from Homebrew or nvm may not be found. It ended with ${code ?? signal}.`);
+      window.setTimeout(() => (shellPath = undefined), 60_000);
+      resolve(process.env.PATH ?? "/usr/bin:/bin");
+    });
   });
-  return shellPath;
+}
+
+// An app opened from the Dock gets a short PATH without Homebrew or nvm, so the login shell is asked for its own.
+export async function loadShellPath(): Promise<string> {
+  // Everything that starts a program waits here first, and nothing may start any more once all was stopped.
+  if (!isShuttingDown) {
+    const found = await (shellPath ??= askShellForPath());
+    if (!isShuttingDown) return found;
+  }
+  return new Promise(() => undefined);
 }
 
 function quoteForShell(text: string): string {
@@ -46,8 +80,9 @@ function quoteForShell(text: string): string {
 }
 
 // The negative pid addresses the whole process group, so a compiler or a program the block started stops too.
-function signalGroup(child: ChildProcessWithoutNullStreams, signal: "SIGTERM" | "SIGKILL" | "SIGINT"): void {
-  if (child.pid === undefined) return;
+function signalGroup(child: ChildProcess, signal: "SIGTERM" | "SIGKILL" | "SIGINT"): void {
+  // Once a process has ended, macOS may give its number to another program.
+  if (child.pid === undefined || !live.has(child)) return;
   try {
     process.kill(-child.pid, signal);
   } catch {
@@ -57,9 +92,7 @@ function signalGroup(child: ChildProcessWithoutNullStreams, signal: "SIGTERM" | 
 
 export function stopProcess(child: ChildProcessWithoutNullStreams): void {
   signalGroup(child, "SIGTERM");
-  window.setTimeout(() => {
-    if (live.has(child)) signalGroup(child, "SIGKILL");
-  }, 2000);
+  window.setTimeout(() => signalGroup(child, "SIGKILL"), 2000);
 }
 
 // hasControlPipe opens a fourth pipe, which the terminal uses to send the pane's size.
@@ -93,35 +126,42 @@ export function canRun(commands: Record<string, string>, grammar: string | undef
 export function runBlock(command: string, grammar: string, code: string, cwd: string, python: string, timeoutSeconds: number, onEvent: (event: RunEvent) => void): RunHandle {
   const fs = require("fs") as typeof import("fs");
   const path = require("path") as typeof import("path");
-  const folder = fs.mkdtempSync(path.join((require("os") as typeof import("os")).tmpdir(), "code-extension-"));
   const extensions: Record<string, string> = { python: "py", javascript: "js", typescript: "ts", shellscript: "sh", cpp: "cpp", c: "c" };
-  const file = path.join(folder, "main." + (extensions[grammar] ?? "txt"));
-  fs.writeFileSync(file, code);
-  const line = command.replaceAll("{file}", quoteForShell(file)).replaceAll("{python}", quoteForShell(python));
   let child: ChildProcessWithoutNullStreams | undefined;
+  let folder: string | undefined;
   let isStopped = false;
   let timer = 0;
-  void startProcess("/bin/zsh", ["-c", line], cwd, (exitCode, error) => {
+  const finish = (exitCode: number | null, error?: string, wasSkipped = false): void => {
     window.clearTimeout(timer);
-    fs.rmSync(folder, { recursive: true, force: true });
+    if (folder !== undefined) fs.rmSync(folder, { recursive: true, force: true });
     if (error) onEvent({ type: "stderr", text: error });
-    onEvent({ type: "exit", code: exitCode });
-  }).then((started) => {
+    onEvent({ type: "exit", code: exitCode, wasSkipped });
+  };
+  const start = async (): Promise<void> => {
+    // The file is written after the wait for the PATH, because nobody would delete it if all was stopped meanwhile.
+    await loadShellPath();
+    if (isStopped) return;
+    folder = fs.mkdtempSync(path.join((require("os") as typeof import("os")).tmpdir(), "code-extension-"));
+    const file = path.join(folder, "main." + (extensions[grammar] ?? "txt"));
+    fs.writeFileSync(file, code);
+    const line = command.replaceAll("{file}", quoteForShell(file)).replaceAll("{python}", quoteForShell(python));
+    const started = await startProcess("/bin/zsh", ["-c", line], cwd, finish);
     child = started;
     // Without this a block that reads input would wait until the time limit.
     started.stdin.end();
     started.stdout.on("data", (text) => onEvent({ type: "stdout", text }));
     started.stderr.on("data", (text) => onEvent({ type: "stderr", text }));
-    if (isStopped) stopProcess(started);
     timer = window.setTimeout(() => {
       onEvent({ type: "stderr", text: `\nStopped after the ${timeoutSeconds} second limit.\n` });
       stopProcess(started);
     }, timeoutSeconds * 1000);
-  });
+  };
+  start().catch((error: Error) => finish(null, `Could not start the block: ${error.message}\n`, true));
   return {
     stop: () => {
+      if (child) return stopProcess(child);
       isStopped = true;
-      if (child) stopProcess(child);
+      finish(null, undefined, true);
     },
   };
 }
@@ -275,6 +315,7 @@ export function endSessionsWhere(shouldEnd: (notePath: string, idleMillis: numbe
 }
 
 export function stopAllProcesses(): void {
+  isShuttingDown = true;
   sessions.clear();
   for (const child of live) signalGroup(child, "SIGKILL");
 }

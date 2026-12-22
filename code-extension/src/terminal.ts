@@ -75,10 +75,9 @@ export class TerminalView extends ItemView {
     fit.fit();
     this.terminal = terminal;
 
-    const shell = process.env.SHELL || "/bin/zsh";
-    const child = await startProcess(TerminalView.python, ["-u", "-c", ptyHelper, shell, String(terminal.rows), String(terminal.cols)], TerminalView.cwd, (_code, error) => {
+    const child = await this.startShell(terminal.rows, terminal.cols, (_code, error) => {
       terminal.write(`\r\n${error ?? ""}[The shell ended. Close this pane and open a new terminal.]\r\n`);
-    }, true);
+    });
     // The first start waits for the login shell's PATH, and the pane may have closed in that time.
     if (this.isClosed) return stopProcess(child);
     this.child = child;
@@ -92,6 +91,11 @@ export class TerminalView extends ItemView {
     });
     this.resizeObserver.observe(host);
     terminal.focus();
+  }
+
+  startShell(rows: number, cols: number, onEnd: (code: number | null, error?: string) => void): Promise<ChildProcessWithoutNullStreams> {
+    // With -I, Python takes no module from the folder of the note, where a file may be named like one of its own.
+    return startProcess(TerminalView.python, ["-I", "-u", "-c", ptyHelper, process.env.SHELL || "/bin/zsh", String(rows), String(cols)], TerminalView.cwd, onEnd, true);
   }
 
   async onClose(): Promise<void> {
