@@ -3,15 +3,19 @@ import { Prec, type Text } from "@codemirror/state";
 import { keymap, type EditorView } from "@codemirror/view";
 import { base64ToArrayBuffer, FileSystemAdapter, MarkdownView, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting, type App, type Editor, type TFile } from "obsidian";
 import { createBlockExtensions, decorateRenderedBlocks, indentCodeLines, refreshBlocksEffect, toggleCodeComment } from "./blocks";
+import { findCodeBlocks } from "./code-intel/fences";
+import { findProgram } from "./code-intel/locate";
+import type { CodeIntelService, Note } from "./code-intel/service";
 import { buildOutputEdit, findBlock, findBlocks, OUTPUT_LANGUAGE } from "./fence";
 import { editorHighlighter, findRunGrammar, highlightRenderedCode } from "./highlight";
+import { createCodeIntelExtension, startCodeIntelService } from "./intel";
 import { createOutputPanel, type OutputPanel } from "./output";
 import { TERMINAL_VIEW_TYPE, TerminalView } from "./terminal";
-import { DEFAULT_COMMANDS, endSession, endSessionsWhere, hasSession, runBlock, runInSession, stopAllProcesses, type RunEvent, type RunHandle } from "./runner";
+import { DEFAULT_COMMANDS, endSession, endSessionsWhere, hasSession, loadShellPath, runBlock, runInSession, stopAllProcesses, type RunEvent, type RunHandle } from "./runner";
 
 type ColorTheme = "auto" | "light" | "dark";
 
-interface Settings {
+export interface Settings {
   colorTheme: ColorTheme;
   keepIndent: boolean;
   indentAfterColon: boolean;
@@ -23,12 +27,19 @@ interface Settings {
   indentWithTabKey: boolean;
   commentWithShortcut: boolean;
   enableRun: boolean;
-  hasSeenRunWarning: boolean;
+  // Stands for the present text of the dialog. Earlier versions saved hasSeenRunWarning, for a text that did not mention the checks.
+  hasAgreedToRun: boolean;
   saveOutput: boolean;
   timeoutSeconds: number;
   usePythonSessions: boolean;
   pythonPath: string;
   commands: Record<string, string>;
+  enableCodeIntel: boolean;
+  joinPythonBlocks: boolean;
+  serverIdleMinutes: number;
+  clangdPath: string;
+  basedpyrightPath: string;
+  tsserverPath: string;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -43,12 +54,18 @@ const DEFAULT_SETTINGS: Settings = {
   indentWithTabKey: true,
   commentWithShortcut: true,
   enableRun: true,
-  hasSeenRunWarning: false,
+  hasAgreedToRun: false,
   saveOutput: true,
   timeoutSeconds: 120,
   usePythonSessions: true,
   pythonPath: "",
   commands: DEFAULT_COMMANDS,
+  enableCodeIntel: true,
+  joinPythonBlocks: true,
+  serverIdleMinutes: 5,
+  clangdPath: "",
+  basedpyrightPath: "",
+  tsserverPath: "",
 };
 
 // A block that is running, or that finished and keeps its panel because its output is not saved in the note.
@@ -80,7 +97,15 @@ class CodeExtensionSettingTab extends PluginSettingTab {
       }));
   }
 
-  addNumber(key: "indentSize" | "timeoutSeconds", name: string, desc: string, max: number): void {
+  addPath(key: "pythonPath" | "clangdPath" | "basedpyrightPath" | "tsserverPath", name: string, desc: string, placeholder: string): void {
+    new Setting(this.containerEl).setName(name).setDesc(desc).addText((text) =>
+      text.setPlaceholder(placeholder).setValue(this.plugin.settings[key]).onChange(async (value) => {
+        this.plugin.settings[key] = value.trim();
+        await this.plugin.saveSettings();
+      }));
+  }
+
+  addNumber(key: "indentSize" | "timeoutSeconds" | "serverIdleMinutes", name: string, desc: string, max: number): void {
     new Setting(this.containerEl).setName(name).setDesc(desc).addText((text) =>
       text.setValue(String(this.plugin.settings[key])).onChange(async (value) => {
         const number = Number(value);
@@ -123,16 +148,11 @@ class CodeExtensionSettingTab extends PluginSettingTab {
 
     if (!this.plugin.canRunCode()) return;
     new Setting(this.containerEl).setName("Running code").setHeading();
-    this.addToggle("enableRun", "Show the Run button", "Code you run has your full permissions: it can read and delete your files and use the network. Nothing runs until you click Run.");
+    this.addToggle("enableRun", "Show the Run button", "Code you run has your full permissions: it can read and delete your files and use the network. No code from a note runs until you click Run.");
     this.addToggle("saveOutput", "Save output in the note", "Writes what a block prints into an output block below it. Add nosave to a fence line to keep one block's output out of the note.");
     this.addNumber("timeoutSeconds", "Time limit", "Seconds before a run that is not a Python session is stopped, from 1 to 3600.", 3600);
     this.addToggle("usePythonSessions", "Keep a Python session per note", "Python blocks in one note share variables, as cells in a notebook do. The session ends after 30 idle minutes or when the note closes.");
-    new Setting(this.containerEl).setName("Python interpreter")
-      .setDesc("Path to python, used when the note has no python property and no .venv folder at or above it. Empty means python3 from your shell.")
-      .addText((text) => text.setPlaceholder("python3").setValue(settings.pythonPath).onChange(async (value) => {
-        settings.pythonPath = value.trim();
-        await this.plugin.saveSettings();
-      }));
+    this.addPath("pythonPath", "Python interpreter", "Path to python, used when the note has no python property and no .venv folder at or above it. Empty means python3 from your shell.", "python3");
     for (const grammar of Object.keys(DEFAULT_COMMANDS)) {
       new Setting(this.containerEl).setName(`Command for ${grammar}`).setDesc("{file} is the temporary file that holds the block. Empty removes the Run button." + (grammar === "shellscript" ? " Blocks marked bash, sh, shell and zsh all run with this command." : ""))
         .addText((text) => text.setValue(settings.commands[grammar] ?? "").onChange(async (value) => {
@@ -140,6 +160,21 @@ class CodeExtensionSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }));
     }
+
+    new Setting(this.containerEl).setName("Checking code").setHeading();
+    this.addToggle("enableCodeIntel", "Check code and explain names",
+      "While you edit a note, underlines errors, warnings and unknown names in its CUDA, C++, C, Python, TypeScript and JavaScript blocks, and shows the signature and documentation of the name under the mouse. Nothing in the note is run or changed.");
+    this.addToggle("joinPythonBlocks", "Read the Python blocks of a note as one file", "A name from one block is known in the blocks below it. Turn this off to check each block by itself.");
+    this.addNumber("serverIdleMinutes", "Stop language servers after", "Minutes without use, from 1 to 240. The next check starts them again.", 240);
+    const searched = "Empty means that it is searched for.";
+    this.addPath("clangdPath", "clangd", `Path to the language server for CUDA, C++ and C. It comes with: brew install llvm. ${searched}`, "clangd");
+    this.addPath("basedpyrightPath", "basedpyright-langserver", `Path to the language server for Python. It comes with: uv tool install basedpyright. ${searched}`, "basedpyright-langserver");
+    this.addPath("tsserverPath", "tsserver.js", `Path to the language server for TypeScript and JavaScript, which comes with VS Code and with TypeScript up to version 6. It needs Node.js. ${searched}`, "tsserver.js");
+  }
+
+  // The servers start again only once all changes are made, and not for each letter of a path.
+  hide(): void {
+    this.plugin.startCodeIntel();
   }
 }
 
@@ -154,7 +189,7 @@ class RunWarningModal extends Modal {
       text: "Code you run has your full permissions. It can read, change and delete any file you can, and it can use the network. Nothing limits it. Read a block before you run it, above all when you pasted it from somewhere else.",
     });
     this.contentEl.createEl("p", {
-      text: "A Python block runs with the interpreter named in the note's python property, or the one in a .venv folder at or above the note, when either exists.",
+      text: "A Python block runs with the interpreter named in the note's python property, or the one in a .venv folder at or above the note, when either exists. Once you agree, the plugin also starts that interpreter as soon as you open the note, to check its code for mistakes. The programs that do the checking follow their own settings files, such as .clangd, next to the note or in a folder above it, and those can make them run other programs.",
     });
     new Setting(this.contentEl)
       .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
@@ -165,9 +200,21 @@ class RunWarningModal extends Modal {
   }
 }
 
+function expandHome(path: string): string {
+  return path.trim().replace(/^~(?=\/)/, (require("os") as typeof import("os")).homedir());
+}
+
 export default class CodeExtension extends Plugin {
   settings: Settings = DEFAULT_SETTINGS;
   runs = new Set<RunRecord>();
+  codeIntel = createCodeIntelExtension({
+    getService: () => this.codeIntelService,
+    createNote: (file, text) => this.createNote(file, text),
+  });
+  codeIntelService: CodeIntelService | undefined;
+  // The settings that the running service was started with.
+  codeIntelSettings: string | undefined;
+  shownProblems = new Set<string>();
   // Puts Obsidian's own comment command back when the plugin unloads.
   restoreToggleComment: (() => void) | undefined;
 
@@ -175,6 +222,18 @@ export default class CodeExtension extends Plugin {
     await this.saveData(this.settings);
     this.applyColorTheme();
     this.refreshOpenNotes();
+  }
+
+  // Starts, restarts or stops the checks to match the settings. The language servers themselves start with the first block that needs them.
+  startCodeIntel(): void {
+    const { enableCodeIntel, joinPythonBlocks, serverIdleMinutes, clangdPath, basedpyrightPath, tsserverPath, pythonPath, enableRun } = this.settings;
+    const settings = JSON.stringify([enableCodeIntel, joinPythonBlocks, serverIdleMinutes, clangdPath, basedpyrightPath, tsserverPath, pythonPath, enableRun]);
+    if (settings === this.codeIntelSettings || !this.canRunCode()) return;
+    this.codeIntelSettings = settings;
+    this.shownProblems.clear();
+    void this.codeIntelService?.stop();
+    this.codeIntelService = enableCodeIntel ? startCodeIntelService(this, (notePath) => this.codeIntel.showFindings(notePath)) : undefined;
+    this.codeIntel.refresh();
   }
 
   isDarkCodeTheme(): boolean {
@@ -240,16 +299,48 @@ export default class CodeExtension extends Plugin {
     return found;
   }
 
-  // The python property of the note, then a .venv at or above the note, then the setting, then the shell's python3.
+  // The interpreter from the settings, or else the shell's python3.
+  getDefaultPython(): string {
+    return expandHome(this.settings.pythonPath) || "python3";
+  }
+
+  // The python property of the note, then a .venv at or above the note, then the default. A relative path starts at the folder of the note.
   resolvePython(file: TFile, vaultPath: string): string {
     const path = require("path") as typeof import("path");
     const fromNote: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.python;
-    if (typeof fromNote === "string" && fromNote.trim() !== "") return fromNote.trim().replace(/^~(?=\/)/, (require("os") as typeof import("os")).homedir());
-    for (let folder = file.parent; folder; folder = folder.parent) {
+    let python = typeof fromNote === "string" ? expandHome(fromNote) : "";
+    for (let folder = file.parent; folder && python === ""; folder = folder.parent) {
       const candidate = path.join(vaultPath, folder.path, ".venv/bin/python");
-      if ((require("fs") as typeof import("fs")).existsSync(candidate)) return candidate;
+      if ((require("fs") as typeof import("fs")).existsSync(candidate)) python = candidate;
     }
-    return this.settings.pythonPath || "python3";
+    python ||= this.getDefaultPython();
+    return python.includes("/") ? path.resolve(path.dirname(path.join(vaultPath, file.path)), python) : python;
+  }
+
+  // Puts together what the checks need to know about a note.
+  async createNote(file: TFile, text: string): Promise<Note> {
+    const path = require("path") as typeof import("path");
+    const { adapter } = this.app.vault;
+    const vaultPath = adapter instanceof FileSystemAdapter ? adapter.getBasePath() : "";
+    // No file of the vault counts, such as a .clangd or a .venv, until running code from notes was allowed.
+    const isRunAllowed = this.settings.hasAgreedToRun && this.canRunBlocks();
+    const note: Note = { id: file.path, text, folder: isRunAllowed ? path.dirname(path.join(vaultPath, file.path)) : undefined };
+    if (!findCodeBlocks(text).some(({ language }) => language === "python")) return note;
+    const env = { PATH: await loadShellPath() };
+    const python = isRunAllowed ? this.resolvePython(file, vaultPath) : this.getDefaultPython();
+    const pythonPath = findProgram(python, { env, statSync: (require("fs") as typeof import("fs")).statSync });
+    if (pythonPath !== undefined) return { ...note, pythonPath };
+    this.showProblem(`The Python interpreter ${python} was not found, so the packages that a note imports may count as unknown.`);
+    return note;
+  }
+
+  // Tells once about a problem with the checks, because code that is not checked looks as if it had no mistakes.
+  showProblem(message: string): void {
+    // What a server wrote may have its process id or the time in brackets, which differ each time.
+    const problem = message.replace(/\[[\d:.]+\]/g, "");
+    if (this.shownProblems.has(problem)) return;
+    this.shownProblems.add(problem);
+    new Notice(`Code Extension: ${message}`, 10_000);
   }
 
   async startRun(notePath: string, code: string, hintLine: number): Promise<RunRecord | null> {
@@ -261,10 +352,12 @@ export default class CodeExtension extends Plugin {
     const grammar = block ? findRunGrammar(block.fence.language) : undefined;
     const command = grammar ? this.settings.commands[grammar]?.trim() : undefined;
     if (!block || !grammar || !command) return null;
-    if (!this.settings.hasSeenRunWarning) {
+    if (!this.settings.hasAgreedToRun) {
       new RunWarningModal(this.app, () => {
-        this.settings.hasSeenRunWarning = true;
+        this.settings.hasAgreedToRun = true;
         void this.saveData(this.settings).then(() => this.startRun(notePath, code, hintLine)).then(() => this.refreshOpenNotes());
+        // From now on an interpreter that a note names counts for its checks too.
+        this.codeIntel.refresh();
       }).open();
       return null;
     }
@@ -314,7 +407,7 @@ export default class CodeExtension extends Plugin {
     if (!(adapter instanceof FileSystemAdapter)) return;
     const folder = this.app.workspace.getActiveFile()?.parent?.path ?? "";
     TerminalView.cwd = (require("path") as typeof import("path")).join(adapter.getBasePath(), folder);
-    TerminalView.python = this.settings.pythonPath || "python3";
+    TerminalView.python = this.getDefaultPython();
     const leaf = this.app.workspace.getLeaf("split", "horizontal");
     await leaf.setViewState({ type: TERMINAL_VIEW_TYPE, active: true });
     await this.app.workspace.revealLeaf(leaf);
@@ -463,11 +556,13 @@ export default class CodeExtension extends Plugin {
     this.registerEditorExtension([
       editorHighlighter,
       createBlockExtensions(this),
+      this.canRunCode() ? this.codeIntel.extension : [],
       Prec.high(keymap.of([
         { key: "Enter", run: (view) => this.insertCodeNewline(view) },
         { key: "Tab", run: (view) => indentCodeLines(this, view, false), shift: (view) => indentCodeLines(this, view, true) },
       ])),
     ]);
+    this.startCodeIntel();
     // The editor class is only reachable through an open note, so the wrap waits for the first one.
     this.app.workspace.onLayoutReady(() => this.wrapToggleComment());
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.wrapToggleComment()));
@@ -489,7 +584,7 @@ export default class CodeExtension extends Plugin {
       // A terminal pane that Obsidian restores at startup has no note to take a folder from, so it starts at the vault root.
       const adapter = this.app.vault.adapter;
       if (adapter instanceof FileSystemAdapter) TerminalView.cwd = adapter.getBasePath();
-      TerminalView.python = this.settings.pythonPath || "python3";
+      TerminalView.python = this.getDefaultPython();
       this.registerView(TERMINAL_VIEW_TYPE, (leaf) => new TerminalView(leaf, () => this.isDarkCodeTheme()));
       this.addCommand({ id: "open-terminal", name: "Open a terminal", callback: () => void this.openTerminal() });
     }
@@ -499,9 +594,20 @@ export default class CodeExtension extends Plugin {
       for (const record of this.runs) {
         if (record.notePath === oldPath) record.notePath = file.path;
       }
+      this.codeIntel.recheck(oldPath);
     }));
+    // Obsidian knows a changed python property only once it has saved the note, which is later than the check after the edit.
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => this.codeIntel.recheck(file.path)));
     // Quitting Obsidian does not unload plugins, and a block left running would outlive the app.
-    this.registerEvent(this.app.workspace.on("quit", () => stopAllProcesses()));
+    this.registerEvent(this.app.workspace.on("quit", (tasks) => {
+      stopAllProcesses();
+      if (this.codeIntelService) tasks.addPromise(this.codeIntelService.stop());
+    }));
+    // Obsidian's reload command starts the page anew without quitting or unloading, and does not wait.
+    this.registerDomEvent(window, "pagehide", () => {
+      stopAllProcesses();
+      this.codeIntelService?.kill();
+    });
     this.registerInterval(window.setInterval(() => {
       const open = new Set<string>();
       this.app.workspace.iterateAllLeaves((leaf) => {
@@ -516,6 +622,7 @@ export default class CodeExtension extends Plugin {
 
   onunload(): void {
     stopAllProcesses();
+    void this.codeIntelService?.stop();
     this.restoreToggleComment?.();
     const bodies = new Set<HTMLElement>([document.body]);
     this.app.workspace.iterateAllLeaves((leaf) => {

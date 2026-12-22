@@ -117,6 +117,29 @@ function buildTokenStyle(token: ThemedToken): string {
   return css;
 }
 
+// Fills an element with a block of code in the colors of its language.
+export async function renderCode(el: HTMLElement, grammar: string, text: string): Promise<void> {
+  const core = await loadHighlighter();
+  const fragment = document.createDocumentFragment();
+  let lines = tokenize(core, grammar, text);
+  // The text of a rendered block ends in a newline, which would otherwise show as an empty numbered line.
+  // slice copies, because the array belongs to the token cache.
+  if (lines.length > 1 && lines[lines.length - 1]?.every((token) => token.content === "")) lines = lines.slice(0, -1);
+  lines.forEach((line, index) => {
+    // One element per line, so the style sheet can number lines and a wrapped line keeps one number.
+    const row = fragment.appendChild(document.createElement("span"));
+    row.className = "code-extension-line";
+    for (const token of line) {
+      const span = document.createElement("span");
+      span.style.cssText = buildTokenStyle(token);
+      span.textContent = token.content;
+      row.append(span);
+    }
+    if (index < lines.length - 1) row.append("\n");
+  });
+  el.replaceChildren(fragment);
+}
+
 // Reading view. Obsidian calls this for every rendered section of a note.
 export function highlightRenderedCode(el: HTMLElement): void {
   for (const code of el.querySelectorAll<HTMLElement>("pre > code[class*='language-']")) {
@@ -125,27 +148,7 @@ export function highlightRenderedCode(el: HTMLElement): void {
     if (!grammar) continue;
     // Obsidian's Prism pass skips code elements that carry this class, which leaves the block to us.
     code.classList.add("is-loaded");
-    const text = code.textContent ?? "";
-    void loadHighlighter().then((core) => {
-      const fragment = document.createDocumentFragment();
-      let lines = tokenize(core, grammar, text);
-      // The text of a rendered block ends in a newline, which would otherwise show as an empty numbered line.
-      // slice copies, because the array belongs to the token cache.
-      if (lines.length > 1 && lines[lines.length - 1]?.every((token) => token.content === "")) lines = lines.slice(0, -1);
-      lines.forEach((line, index) => {
-        // One element per line, so the style sheet can number lines and a wrapped line keeps one number.
-        const row = fragment.appendChild(document.createElement("span"));
-        row.className = "code-extension-line";
-        for (const token of line) {
-          const span = document.createElement("span");
-          span.style.cssText = buildTokenStyle(token);
-          span.textContent = token.content;
-          row.append(span);
-        }
-        if (index < lines.length - 1) row.append("\n");
-      });
-      code.replaceChildren(fragment);
-    });
+    void renderCode(code, grammar, code.textContent ?? "");
   }
 }
 

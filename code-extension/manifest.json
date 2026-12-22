@@ -3,7 +3,7 @@
   "name": "Code Extension",
   "version": "2.0.1",
   "minAppVersion": "1.6.6",
-  "description": "Highlights code blocks with Winter is Coming (light) and One Dark Pro (dark) using VS Code grammars, following Obsidian's theme or a setting, and adds auto-indent inside code blocks. On a Mac it also runs Python, JavaScript, TypeScript, shell and C++ blocks and opens a terminal, with your full user permissions.",
+  "description": "Highlights code blocks with Winter is Coming (light) and One Dark Pro (dark) using VS Code grammars, following Obsidian's theme or a setting, and adds auto-indent inside code blocks. On a Mac it also checks CUDA, C++, C, Python, TypeScript and JavaScript blocks, runs Python, JavaScript, TypeScript, shell and C++ blocks and opens a terminal, with your full user permissions.",
   "author": "Jerry",
   "isDesktopOnly": false
 }

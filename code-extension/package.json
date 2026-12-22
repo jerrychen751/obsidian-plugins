@@ -7,7 +7,8 @@
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && node esbuild.config.mjs",
     "test": "node --test test/*.test.ts",
-    "test:lsp": "node --import ./test/resolve-sources.ts --test test/lsp/*.test.ts"
+    "test:lsp": "node --import ./test/resolve-sources.ts --test test/lsp/*.test.ts",
+    "test:editor": "node --import ./test/resolve-sources.ts test/editor/editor.ts"
   },
   "devDependencies": {
     "@codemirror/language": "^6.13.1",

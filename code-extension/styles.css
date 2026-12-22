@@ -3,7 +3,8 @@
    Scoped to fenced code blocks so inline code and saved outputs keep the vault theme's look.
    Reading view uses Prism classes (.token.*); live preview and source mode use CodeMirror 5 classes (.cm-*). */
 .markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *),
-.markdown-source-view.mod-cm6 .HyperMD-codeblock {
+.markdown-source-view.mod-cm6 .HyperMD-codeblock,
+.code-extension-hover pre {
   color-scheme: light;
   --ce-fg: #002339;
   --ce-bg: #f6f8fa;
@@ -26,6 +27,7 @@
   --ce-deleted: #b31d28;
   --ce-muted: #5f7e97;
   --ce-line-number: #6e8ca5;
+  --ce-hover-brightness: 0.7;
   --ce-caret: #2f86d2;
   --ce-selection: #cee1f099;
   --ce-hover-bg: rgba(0, 35, 57, 0.08);
@@ -59,7 +61,7 @@
 }
 
 :is(body.theme-dark:not(.code-extension-theme-light), body.code-extension-theme-dark)
-  :is(.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *), .markdown-source-view.mod-cm6 .HyperMD-codeblock) {
+  :is(.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *), .markdown-source-view.mod-cm6 .HyperMD-codeblock, .code-extension-hover pre) {
   color-scheme: dark;
   --ce-fg: #abb2bf;
   --ce-bg: #282c34;
@@ -82,6 +84,7 @@
   --ce-deleted: #e06c75;
   --ce-muted: #7f848e;
   --ce-line-number: #495162;
+  --ce-hover-brightness: 1.2;
   --ce-caret: #528bff;
   --ce-selection: #67769660;
   --ce-hover-bg: rgba(255, 255, 255, 0.08);
@@ -637,6 +640,131 @@ button.code-extension-run:hover {
 /* Obsidian wraps each block of a note in its own div, so the image follows the output's wrapper. */
 .markdown-rendered .el-pre:has(> pre.code-extension-saved-output) + .el-p .internal-embed.image-embed {
   margin-left: 1.3em;
+}
+
+/* Errors, warnings and unknown names in the editor. A token may already have an underline of its own, so these are drawn as a background. */
+
+.code-extension-error,
+.code-extension-warning {
+  --ce-wave: var(--color-red);
+  padding-bottom: 2px;
+  background-image:
+    linear-gradient(45deg, transparent 38%, var(--ce-wave) 42% 58%, transparent 62%),
+    linear-gradient(-45deg, transparent 38%, var(--ce-wave) 42% 58%, transparent 62%);
+  background-repeat: repeat-x;
+  background-position: 0 100%, 3px 100%;
+  background-size: 6px 3px;
+}
+
+.code-extension-warning {
+  --ce-wave: var(--color-yellow);
+}
+
+.code-extension-unknown {
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--color-red) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-red) 45%, transparent);
+}
+
+/* The card with the signature and documentation of a name. CodeMirror styles it for a light theme only, and Obsidian leaves it at that. */
+
+.cm-tooltip.cm-tooltip-hover:has(.code-extension-hover) {
+  z-index: var(--layer-popover);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background-color: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  color: var(--text-normal);
+}
+
+.code-extension-hover {
+  box-sizing: border-box;
+  max-height: 22em;
+  padding: 0.6em 0.8em;
+  overflow: auto;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.code-extension-hover-message {
+  margin-bottom: 0.5em;
+  padding-left: 0.6em;
+  border-left: 3px solid var(--color-red);
+  white-space: pre-wrap;
+}
+
+.code-extension-hover-message.is-warning {
+  border-left-color: var(--color-yellow);
+}
+
+.code-extension-hover-message:last-child {
+  margin-bottom: 0;
+}
+
+.code-extension-hover-body > * {
+  margin: 0.4em 0;
+}
+
+.code-extension-hover-body > :first-child {
+  margin-top: 0;
+}
+
+.code-extension-hover-body > :last-child {
+  margin-bottom: 0;
+}
+
+.code-extension-hover-paragraph,
+.code-extension-hover-item {
+  white-space: pre-line;
+}
+
+.code-extension-hover-heading {
+  color: var(--text-muted);
+  font-weight: var(--font-semibold);
+}
+
+.code-extension-hover-item {
+  position: relative;
+  margin-left: calc(1.5em + var(--ce-depth) * 1.5em);
+}
+
+.code-extension-hover-item::before {
+  content: attr(data-marker);
+  position: absolute;
+  right: calc(100% + 0.4em);
+}
+
+.code-extension-hover hr {
+  border: none;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.code-extension-hover pre {
+  padding: 0.5em 0.7em;
+  border: var(--ce-border-width) solid var(--ce-border-color);
+  border-radius: 4px;
+  background: var(--ce-bg);
+  font-family: var(--font-monospace);
+  font-size: 0.95em;
+  white-space: pre-wrap;
+}
+
+.code-extension-hover code {
+  font-family: var(--font-monospace);
+}
+
+/* Some colors of the themes are too faint to read on a small card. */
+.code-extension-hover pre code {
+  filter: brightness(var(--ce-hover-brightness));
+}
+
+.code-extension-hover :not(pre) > code {
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+  background: var(--background-secondary);
 }
 
 /* Terminal pane. */

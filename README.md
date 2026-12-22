@@ -6,13 +6,26 @@ Plugins I wrote for my own Obsidian vault. Each folder is one plugin.
     - Highlights with Winter is Coming (light) and One Dark Pro (dark) using the grammars VS Code uses, through [Shiki](https://shiki.style), following Obsidian's theme by default.
     - Adds line numbers, auto-indent, Tab and Shift+Tab, and a comment shortcut inside code blocks.
     - Runs Python, JavaScript, TypeScript, shell and C++ blocks and shows the output under the block. Python blocks in one note share a session, so variables carry over.
+    - Checks CUDA, C++, C, Python, TypeScript and JavaScript blocks in the editor: underlines errors, warnings and unknown names, and shows the signature and documentation of the name under the mouse.
     - Opens a terminal pane.
 - `structured-outline`: an outline of the current note for the sidebar that renders LaTeX math in headings, with collapsing, a filter, and a highlight that follows the scroll position.
 - `workspace-scroll-memory`: remembers the scroll position of every tab per workspace, and restores it when you switch workspaces.
 
 ## Running code
 
-`code-extension` runs code with your full user permissions and no sandbox. Nothing runs until you click Run. Run and the terminal need macOS; highlighting and the editing keys work everywhere, phones included.
+`code-extension` runs code with your full user permissions and no sandbox. No code from a note runs until you click Run. Run, the terminal and the checks need macOS; highlighting and the editing keys work everywhere, phones included.
+
+## Checking code
+
+The checks only read the code of a note, and never run or change it. They need a language server for each group of languages, and the others work without the missing one:
+
+- CUDA, C++ and C: clangd, from `brew install llvm`. CUDA also needs a clangd settings file (`~/Library/Preferences/clangd/config.yaml`) with the flags for `.cu` files and the path of the CUDA headers.
+- Python: basedpyright, from `uv tool install basedpyright`. It runs the interpreter of the note to find the installed packages.
+- TypeScript and JavaScript: Node.js, and the `tsserver.js` that comes with VS Code or with TypeScript up to version 6.
+
+Files in the vault can make a server run a program: the interpreter that a note names, a `.venv` folder, or the settings file of a server. All of them count only once you have agreed to run code and while the Run button is turned on, and otherwise a block also does not find modules and headers that lie next to its note.
+
+A server starts with the first block that needs it, and stops after five minutes without use and when Obsidian quits. The settings can turn the checks off, name the path of each server, and check each Python block by itself. Names from an earlier block count as known in Python only.
 
 ## Building
 
@@ -33,6 +46,20 @@ OBSIDIAN_PLUGINS_DIR="/path/to/vault/.obsidian/plugins" npm run build
 ```
 
 When the folder does not exist, the build still runs and skips the copy.
+
+`code-extension` has three sets of tests. The second and the third use the real language servers, and the third also a browser and Obsidian's own style sheet, so `PLAYWRIGHT_CORE` names the folder of `playwright-core`.
+
+```bash
+npm test
+```
+
+```bash
+npm run test:lsp
+```
+
+```bash
+PLAYWRIGHT_CORE="/path/to/node_modules/playwright-core" npm run test:editor
+```
 
 ## Credits
 
