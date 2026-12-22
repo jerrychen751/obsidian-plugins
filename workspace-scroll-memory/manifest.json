@@ -1,9 +1,0 @@
-{
-  "id": "workspace-scroll-memory",
-  "name": "Workspace Scroll Memory",
-  "version": "1.0.0",
-  "minAppVersion": "1.0.0",
-  "description": "Remembers the scroll position of every tab per core workspace, and restores them when you switch workspaces.",
-  "author": "Jerry",
-  "isDesktopOnly": false
-}

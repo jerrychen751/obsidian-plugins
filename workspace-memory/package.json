@@ -1,0 +1,17 @@
+{
+  "name": "workspace-memory",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Obsidian plugin: switches workspaces and brings back the scroll position of every tab.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && node esbuild.config.mjs",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2"
+  }
+}

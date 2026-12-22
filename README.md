@@ -13,7 +13,10 @@ Plugins I wrote for my own Obsidian vault. Each folder is one plugin.
     - Collapses single headings or all of them, opens the tree down to a heading level with a slider, and filters headings as you type.
     - Moves a whole section when you drag its heading before, after or into another one. The headings in it take the level of their new place, and one undo reverts the move.
     - Shows a preview of the section when you hold Cmd (Ctrl on Windows and Linux) over its heading.
-- `workspace-scroll-memory`: remembers the scroll position of every tab per workspace, and restores it when you switch workspaces.
+- `workspace-memory`: switches between the workspaces of Obsidian's own Workspaces plugin, which has to be turned on, and brings each one back the way you left it.
+    - Opens a switcher from the status bar or a command, with keys to switch, save, rename and delete workspaces.
+    - Adds a command for each workspace, so that each one can have its own shortcut.
+    - Restores the scroll position of every tab and the open folders of the file explorer.
 
 ## Running code
 
@@ -51,7 +54,7 @@ OBSIDIAN_PLUGINS_DIR="/path/to/vault/.obsidian/plugins" npm run build
 
 When the folder does not exist, the build still runs and skips the copy.
 
-`structured-outline` and `code-extension` have tests that need nothing else installed:
+Every plugin has tests that need nothing else installed:
 
 ```bash
 npm test

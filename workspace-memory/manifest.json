@@ -1,0 +1,9 @@
+{
+  "id": "workspace-memory",
+  "name": "Workspace Memory",
+  "version": "2.0.0",
+  "minAppVersion": "1.7.2",
+  "description": "Switches, saves, renames and deletes the workspaces of Obsidian's own Workspaces plugin from the keyboard or the status bar, and brings back the scroll position of every tab.",
+  "author": "Jerry",
+  "isDesktopOnly": false
+}

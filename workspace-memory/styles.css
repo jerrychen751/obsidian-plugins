@@ -1,0 +1,16 @@
+.status-bar-item.plugin-workspace-memory {
+  gap: var(--size-2-2);
+}
+
+/* Opened from the status bar, the switcher sits above the item that was clicked and leaves the note in view. */
+.workspace-memory-anchored .modal-bg {
+  opacity: 0 !important;
+}
+
+.workspace-memory-anchored .workspace-memory-switcher {
+  position: fixed;
+  top: auto;
+  left: auto;
+  width: auto;
+  margin: 0;
+}
