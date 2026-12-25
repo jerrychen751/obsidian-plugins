@@ -64,7 +64,7 @@ Every plugin has tests that need nothing else installed:
 npm test
 ```
 
-`code-extension` has two more sets of tests. Both use the real language servers, and the second also uses a browser and Obsidian's own style sheet, so `PLAYWRIGHT_CORE` names the folder of `playwright-core`.
+`code-extension` and `dropdown-blocks` also have browser editor tests (`npm run test:editor`) built on the shared Obsidian stylesheet and Live Preview harness in `test-harness/`. `code-extension` adds a language-server suite (`npm run test:lsp`) as well. Set `PLAYWRIGHT_CORE` to the folder of `playwright-core` when running `test:editor`:
 
 ```bash
 npm run test:lsp

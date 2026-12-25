@@ -6,7 +6,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && node esbuild.config.mjs",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "test:editor": "node test/editor/editor.ts"
   },
   "devDependencies": {
     "@codemirror/language": "^6.13.1",
