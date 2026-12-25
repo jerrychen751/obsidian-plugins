@@ -1,36 +1,16 @@
 // Shows an editor with the plugin's marks and hover cards in a browser, with Obsidian's own style sheet and the real language servers.
 // Usage: PLAYWRIGHT_CORE=<folder of playwright-core> npm run test:editor [folder for screenshots]
 import assert from "node:assert/strict";
-import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { createObsidianLeafHtml, loadPlaywright, readObsidianStyles } from "../../../test-harness/asar.ts";
 import type { Position } from "../../src/code-intel/virtual.ts";
 import { retryUntil, startService } from "../lsp/harness.ts";
 
 const screenshotFolder = process.argv[2];
-const { chromium } = await import(process.env.PLAYWRIGHT_CORE ? pathToFileURL(path.join(process.env.PLAYWRIGHT_CORE, "index.mjs")).href : "playwright-core");
-
-// Obsidian keeps its files in one archive: the size of a header, the header as JSON with the place of each file, and then the files.
-function readObsidianStyles(): string {
-  const folder = path.join(homedir(), "Library/Application Support/obsidian");
-  const [archive] = readdirSync(folder).filter((name) => /^obsidian-[\d.]+\.asar$/.test(name)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  assert(archive, "Obsidian is installed");
-  const file = openSync(path.join(folder, archive), "r");
-  const read = (length: number, from: number): Buffer => {
-    const buffer = Buffer.alloc(length);
-    readSync(file, buffer, 0, length, from);
-    return buffer;
-  };
-  const sizes = read(16, 0);
-  const header = JSON.parse(read(sizes.readUInt32LE(12), 16).toString("utf8")) as { files: Record<string, { offset: string; size: number }> };
-  const styles = header.files["app.css"];
-  assert(styles);
-  const text = read(styles.size, 8 + sizes.readUInt32LE(4) + Number(styles.offset)).toString("utf8");
-  closeSync(file);
-  return text;
-}
+const { chromium } = await loadPlaywright();
 
 const NOTES = {
   "wide.md": [
@@ -45,7 +25,7 @@ const NOTES = {
   "narrow.md": "```ts\nconst total = [1, 2].map((n) => n * 2);\nconsole.logg(total);\n```\n\n```c\nint size = 1\n```\n\n```c\nint half = 2 /* no semicolon */\n```\n\n```ts\n/**\n * Rounds.\n * 1. Halves\n *    - half up\n * 2. Others\n */\nfunction round(n: number) { return n; }\n```",
 };
 
-const { outputFiles: [script] } = await build({ entryPoints: [new URL("page.ts", import.meta.url).pathname], bundle: true, write: false, format: "iife", target: "es2022", loader: { ".py": "text" }, external: ["child_process", "fs", "os", "path"], alias: { obsidian: new URL("obsidian.ts", import.meta.url).pathname }, logLevel: "error" });
+const { outputFiles: [script] } = await build({ entryPoints: [fileURLToPath(new URL("page.ts", import.meta.url))], bundle: true, write: false, format: "iife", target: "es2022", loader: { ".py": "text" }, external: ["child_process", "fs", "os", "path"], nodePaths: [fileURLToPath(new URL("../../node_modules", import.meta.url))], alias: { obsidian: fileURLToPath(new URL("../../../test-harness/obsidian.ts", import.meta.url)) }, logLevel: "error" });
 assert(script);
 
 const browser = await chromium.launch();
@@ -139,10 +119,7 @@ const readColors = (): Promise<string[]> => page.evaluate(() => [...window.edito
 }));
 
 try {
-  await page.setContent(`<!doctype html><body class="theme-light mod-macos"><div style="display:flex;height:100%">
-    <div class="workspace-leaf" style="width:1040px;height:100%"><div class="workspace-leaf-content" data-type="markdown" style="height:100%"><div class="markdown-source-view cm-s-obsidian mod-cm6 is-live-preview" id="wide" style="height:100%"></div></div></div>
-    <div class="workspace-leaf" style="width:400px;height:100%"><div class="workspace-leaf-content" data-type="markdown" style="height:100%"><div class="markdown-source-view cm-s-obsidian mod-cm6 is-live-preview" id="narrow" style="height:100%"></div></div></div>
-  </div></body>`);
+  await page.setContent(createObsidianLeafHtml([{ id: "wide", width: "1040px" }, { id: "narrow", width: "400px" }], "light"));
   await page.addStyleTag({ content: readObsidianStyles() });
   await page.addStyleTag({ content: readFileSync(new URL("../../styles.css", import.meta.url), "utf8") });
   await page.addStyleTag({ content: ".markdown-source-view.mod-cm6 .cm-editor { height: 100%; } .markdown-source-view.mod-cm6 .cm-content { padding: 32px; }" });

@@ -1,0 +1,184 @@
+import { EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+
+export const setLivePreviewEffect = StateEffect.define<boolean>();
+
+export const editorLivePreviewField = StateField.define<boolean>({
+  create: () => true,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setLivePreviewEffect)) return effect.value;
+    }
+    return value;
+  },
+});
+
+export const editorInfoField = StateField.define<unknown>({
+  create: () => null,
+  update: (value) => value,
+});
+
+export class MarkdownView {}
+
+interface MenuItemRecord {
+  title: string;
+  icon?: string;
+  section?: string;
+  click: () => void;
+}
+
+export function createMenuStub() {
+  const items: MenuItemRecord[] = [];
+  return {
+    items,
+    addItem(configure: (item: {
+      setTitle: (title: string) => unknown;
+      setIcon: (icon: string) => unknown;
+      setSection: (section: string) => unknown;
+      onClick: (cb: () => void) => unknown;
+    }) => void) {
+      const record: MenuItemRecord = { title: "", click: () => undefined };
+      const builder = {
+        setTitle(title: string) {
+          record.title = title;
+          return builder;
+        },
+        setIcon(icon: string) {
+          record.icon = icon;
+          return builder;
+        },
+        setSection(section: string) {
+          record.section = section;
+          return builder;
+        },
+        onClick(cb: () => void) {
+          record.click = cb;
+          return builder;
+        },
+      };
+      configure(builder);
+      items.push(record);
+    },
+  };
+}
+
+export function createEditorAdapter(view: EditorView) {
+  const toPos = (offset: number) => {
+    const line = view.state.doc.lineAt(offset);
+    return { line: line.number - 1, ch: offset - line.from };
+  };
+  const toOffset = (pos: { line: number; ch: number }) => {
+    const line = view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, pos.line + 1)));
+    return Math.min(line.to, line.from + Math.max(0, pos.ch));
+  };
+
+  return {
+    cm: view,
+    getValue: () => view.state.doc.toString(),
+    getLine: (lineIndex: number) => view.state.doc.line(lineIndex + 1).text,
+    getCursor(which?: "from" | "to" | "head" | "anchor") {
+      const main = view.state.selection.main;
+      if (which === "from") return toPos(main.from);
+      if (which === "to") return toPos(main.to);
+      if (which === "anchor") return toPos(main.anchor);
+      return toPos(main.head);
+    },
+    somethingSelected: () => !view.state.selection.main.empty,
+    setCursor(pos: { line: number; ch: number }) {
+      view.dispatch({ selection: EditorSelection.cursor(toOffset(pos)) });
+    },
+    replaceRange(text: string, from: { line: number; ch: number }, to: { line: number; ch: number }) {
+      view.dispatch({ changes: { from: toOffset(from), to: toOffset(to), insert: text } });
+    },
+    focus: () => view.focus(),
+  };
+}
+
+interface WorkspaceEventRef {
+  name: string;
+  callback: (...args: unknown[]) => void;
+}
+
+interface CommandRecord {
+  id: string;
+  name: string;
+  editorCallback?: (editor: ReturnType<typeof createEditorAdapter>) => void;
+  editorCheckCallback?: (checking: boolean, editor: ReturnType<typeof createEditorAdapter>) => boolean;
+}
+
+export class Plugin {
+  app: {
+    workspace: {
+      on: (name: string, callback: (...args: unknown[]) => void) => WorkspaceEventRef;
+      trigger: (name: string, ...args: unknown[]) => void;
+    };
+  };
+  manifest: unknown;
+  editorExtensions: Extension[] = [];
+  commands: CommandRecord[] = [];
+
+  private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  constructor(app?: Plugin["app"], manifest?: unknown) {
+    this.manifest = manifest ?? {};
+    const listeners = this.listeners;
+    this.app = app ?? {
+      workspace: {
+        on(name, callback) {
+          let bucket = listeners.get(name);
+          if (!bucket) {
+            bucket = new Set();
+            listeners.set(name, bucket);
+          }
+          bucket.add(callback);
+          return { name, callback };
+        },
+        trigger(name, ...args) {
+          for (const callback of listeners.get(name) ?? []) callback(...args);
+        },
+      },
+    };
+  }
+
+  registerEditorExtension(extension: Extension): void {
+    this.editorExtensions.push(extension);
+  }
+
+  registerEvent(_ref: WorkspaceEventRef): void {}
+
+  addCommand(command: CommandRecord): CommandRecord {
+    this.commands.push(command);
+    return command;
+  }
+}
+
+interface CreateElementOptions {
+  cls?: string;
+  text?: string;
+}
+
+function createObsidianElement(tag: string, options?: CreateElementOptions): HTMLElement {
+  const el = document.createElement(tag);
+  if (options?.cls) el.className = options.cls;
+  if (options?.text) el.textContent = options.text;
+  return el;
+}
+
+Object.assign(HTMLElement.prototype, {
+  createEl(this: HTMLElement, tag: string, options?: CreateElementOptions) {
+    return this.appendChild(createObsidianElement(tag, options));
+  },
+  createDiv(this: HTMLElement, options?: CreateElementOptions) {
+    return this.appendChild(createObsidianElement("div", options));
+  },
+  appendText(this: HTMLElement, text: string) {
+    this.append(text);
+  },
+  isShown(this: HTMLElement) {
+    return this.offsetParent !== null;
+  },
+});
+
+Object.assign(window, {
+  createDiv: (options?: CreateElementOptions) => createObsidianElement("div", options),
+});
