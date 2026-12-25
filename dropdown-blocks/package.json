@@ -1,0 +1,19 @@
+{
+  "name": "dropdown-blocks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Obsidian plugin: colorless, WYSIWYG collapsible dropdown sections in Live Preview.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && node esbuild.config.mjs",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.13",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2"
+  }
+}

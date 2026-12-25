@@ -1,0 +1,75 @@
+/* Colorless collapsible dropdown lines in Live Preview. */
+.markdown-source-view.mod-cm6 .cm-line.dropdown-title-line {
+  position: relative;
+  padding-inline-start: calc(var(--dropdown-depth, 0) * 22px + 22px) !important;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-title-line .dropdown-chevron {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 1.2em;
+  margin-inline-start: -22px;
+  vertical-align: -0.15em;
+  color: var(--icon-color);
+  opacity: var(--icon-opacity);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-title-line .dropdown-chevron:hover {
+  color: var(--icon-color-hover);
+  opacity: 1;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-title-line .dropdown-chevron svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.1s ease-in-out;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-title-line.is-collapsed .dropdown-chevron svg {
+  transform: rotate(-90deg);
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-title-line.is-empty-title::after {
+  content: "Dropdown title...";
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-body-line {
+  position: relative;
+  padding-inline-start: calc((var(--dropdown-depth, 0) + 1) * 22px) !important;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-body-line::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: calc(var(--dropdown-depth, 0) * 22px + 10px);
+  width: 1px;
+  background-color: var(--indentation-guide-color);
+  pointer-events: none;
+}
+
+/* Keep fenced code blocks visually inside the guide line without clipping their background. */
+.markdown-source-view.mod-cm6 .cm-line.dropdown-body-line.HyperMD-codeblock {
+  margin-inline-start: calc((var(--dropdown-depth, 0) + 1) * 22px) !important;
+  padding-inline-start: var(--size-4-3) !important;
+}
+
+.markdown-source-view.mod-cm6 .cm-line.dropdown-body-line.HyperMD-codeblock::before {
+  inset-inline-start: -12px;
+}
+
+.markdown-source-view.mod-cm6 .dropdown-end-spacer {
+  height: 2px;
+  line-height: 0;
+  font-size: 0;
+  pointer-events: none;
+}

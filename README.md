@@ -17,6 +17,10 @@ Plugins I wrote for my own Obsidian vault. Each folder is one plugin.
     - Opens a switcher from the status bar or a command, with keys to switch, save, rename and delete workspaces.
     - Adds a command for each workspace, so that each one can have its own shortcut.
     - Restores the scroll position of every tab and the open folders of the file explorer.
+- `dropdown-blocks`: colorless, collapsible dropdown sections in Live Preview whose contents edit as normal Markdown with no quote prefixes.
+    - Starts collapsed when a note opens, keeps a subtle vertical guide line when expanded, and auto-expands when search jumps inside.
+    - Adds right-click editor menu items and commands to insert a dropdown, turn a line into one, wrap a selection, toggle, unwrap, or collapse and expand all.
+    - Stores boundaries in `%%dropdown%%` / `%%/dropdown%%` Obsidian comments so tags stay indexed, code blocks work with `code-extension`, and markers stay hidden in Live Preview and Reading View.
 
 ## Running code
 
