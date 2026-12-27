@@ -20,6 +20,10 @@ export const editorInfoField = StateField.define<unknown>({
 
 export class MarkdownView {}
 
+export async function loadPrism(): Promise<null> {
+  return null;
+}
+
 interface MenuItemRecord {
   title: string;
   icon?: string;

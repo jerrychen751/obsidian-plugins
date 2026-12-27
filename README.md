@@ -1,79 +1,78 @@
-# Obsidian plugins
+# Obsidian Plugins
 
-Plugins I wrote for my own Obsidian vault. Each folder is one plugin.
+Four focused Obsidian plugins. Each folder is a standalone plugin with its own build, manifest, and tests.
 
-- `code-extension`: makes code blocks work more like an editor.
-    - Highlights with Winter is Coming (light) and One Dark Pro (dark) using the grammars VS Code uses, through [Shiki](https://shiki.style), following Obsidian's theme by default.
-    - Adds line numbers, auto-indent, Tab and Shift+Tab, and a comment shortcut inside code blocks.
-    - Runs Python, JavaScript, TypeScript, shell and C++ blocks and shows the output under the block. Python blocks in one note share a session, so variables carry over.
-    - Checks CUDA, C++, C, Python, TypeScript and JavaScript blocks in the editor: underlines errors, warnings and unknown names, and shows the signature and documentation of the name under the mouse.
-    - Opens a terminal pane.
-- `structured-outline`: an outline of the current note for the sidebar that renders LaTeX math in headings.
-    - Highlights the heading you have scrolled to, and jumps to a heading when you click it.
-    - Collapses single headings or all of them, opens the tree down to a heading level with a slider, and filters headings as you type.
-    - Moves a whole section when you drag its heading before, after or into another one. The headings in it take the level of their new place, and one undo reverts the move.
-    - Shows a preview of the section when you hold Cmd (Ctrl on Windows and Linux) over its heading.
-- `workspace-memory`: switches between the workspaces of Obsidian's own Workspaces plugin, which has to be turned on, and brings each one back the way you left it.
-    - Opens a switcher from the status bar or a command, with keys to switch, save, rename and delete workspaces.
-    - Adds a command for each workspace, so that each one can have its own shortcut.
-    - Restores the scroll position of every tab and the open folders of the file explorer.
-- `dropdown-blocks`: colorless, collapsible dropdown sections in Live Preview whose contents edit as normal Markdown with no quote prefixes.
-    - Starts collapsed when a note opens, highlights the full expandable section on hover, toggles when clicking anywhere on the title (with a hover edit button for the title), and auto-expands when search jumps inside.
-    - Adds right-click editor menu items and commands to insert a dropdown, turn a line into one, wrap a selection, edit the title, toggle, unwrap, or collapse and expand all.
-    - Stores boundaries in `%%dropdown%%` / `%%/dropdown%%` Obsidian comments so tags stay indexed, list indents and `code-extension` code blocks stay intact, and markers stay hidden in Live Preview and Reading View.
+- `code-extension`: IDE-like code blocks in Obsidian.
+  - Syntax highlights fenced blocks with Winter is Coming (light) and One Dark Pro (dark) using VS Code TextMate grammars via [Shiki](https://shiki.style), following Obsidian's theme by default.
+  - Adds line numbers, auto-indent on Enter, Tab/Shift+Tab indentation, and language-aware Toggle comment (`Cmd+/` on macOS, `Ctrl+/` on Windows and Linux).
+  - Runs Python, JavaScript, TypeScript, shell, and C++ blocks and displays or saves output directly below the block. Python blocks in a note can share a persistent session.
+  - Checks CUDA, C++, C, Python, TypeScript, and JavaScript blocks in Live Preview/Source Mode with underlines for errors, warnings, and unknown names plus hover signatures and documentation.
+  - Opens an integrated terminal pane on macOS and Linux.
+- `dropdown-blocks`: colorless, collapsible dropdown sections in Live Preview whose contents edit as plain Markdown with no blockquote prefixes.
+  - Collapses and expands in Live Preview while keeping full Markdown formatting, lists, callouts, math, and code blocks intact; Reading View renders expanded content with Obsidian hiding `%%dropdown%%` / `%%/dropdown%%` comment markers natively.
+  - Provides right-click menu actions and commands to insert, turn a line into a dropdown, wrap a selection, edit the title, toggle, unwrap, or expand/collapse all.
+- `structured-outline`: sidebar note outline that renders LaTeX math and inline code in headings.
+  - Tracks scroll position (including pop-out windows), collapses headings, adjusts depth with a level slider, filters live, and reorders whole sections via drag-and-drop with single-step undo.
+- `workspace-memory`: manages layouts of Obsidian's core Workspaces plugin and restores scroll positions and open file-explorer folders per workspace.
+  - Quick switcher from the desktop status bar, mobile ribbon icon, or command palette with clickable row actions and OS-aware keyboard shortcuts.
+  - Registers per-workspace `Load <workspace>` commands for custom hotkeys.
 
-## Running code
+## Platform Support
 
-`code-extension` runs code with your full user permissions and no sandbox. No code from a note runs until you click Run. Run, the terminal and the checks need macOS; highlighting and the editing keys work everywhere, phones included.
+- Highlighting and editing keys in `code-extension`, plus all of `dropdown-blocks`, `structured-outline`, and `workspace-memory`: macOS, Linux, Windows, iOS, and Android (`isDesktopOnly: false`).
+- Code execution and language-server checks in `code-extension`: macOS, Linux, and Windows desktop.
+- Integrated terminal in `code-extension`: macOS and Linux desktop (uses Python's POSIX `pty` module).
 
-## Checking code
+## Security & Trust Model (`code-extension`)
 
-The checks only read the code of a note, and never run or change it. They need a language server for each group of languages, and the others work without the missing one:
+- Code you run executes with your normal user permissions and no sandbox. Nothing executes until you click **Run** and confirm the warning dialog.
+- Run approval is stored **only on the local device** (`localStorage`), never in synced `data.json`, and is tied to a hash of your configured commands and tool paths. If `data.json` changes through vault sync, custom tool paths are ignored for auto-started language servers and you are asked to re-confirm before running code.
+- Vault-local `.venv` interpreters, note `python` frontmatter paths, and server config files (such as `.clangd`) are used by language servers only after you approve running code on the current device and while **Show the Run button** is enabled.
 
-- CUDA, C++ and C: clangd, from `brew install llvm`. CUDA also needs a clangd settings file (`~/Library/Preferences/clangd/config.yaml`) with the flags for `.cu` files and the path of the CUDA headers.
-- Python: basedpyright, from `uv tool install basedpyright`. It runs the interpreter of the note to find the installed packages.
-- TypeScript and JavaScript: Node.js, and the `tsserver.js` that comes with VS Code or with TypeScript up to version 6.
+## Language Servers (`code-extension`)
 
-Files in the vault can make a server run a program: the interpreter that a note names, a `.venv` folder, or the settings file of a server. All of them count only once you have agreed to run code and while the Run button is turned on, and otherwise a block also does not find modules and headers that lie next to its note.
+Each language server is optional; missing servers do not block the others:
 
-A server starts with the first block that needs it, and stops after five minutes without use and when Obsidian quits. The settings can turn the checks off, name the path of each server, and check each Python block by itself. Names from an earlier block count as known in Python only.
+- **CUDA, C++, C**: `clangd` (macOS: `brew install llvm`; Linux: `apt install clangd` or `dnf install clang-tools-extra`; Windows: `winget install LLVM.LLVM`).
+- **Python**: `basedpyright-langserver` (`uv tool install basedpyright` or `pip install basedpyright`).
+- **TypeScript / JavaScript**: Node.js plus `tsserver.js` (bundled with VS Code/Cursor/VSCodium or `npm install -g typescript`).
 
-## Building
+Servers start lazily on the first matching code block and shut down after the configured idle timeout or when Obsidian quits.
 
-Each plugin builds from its own folder.
+## Building & Installing
+
+Requires Node.js >= 22.18.0. From any plugin folder:
 
 ```bash
 npm install
-```
-
-```bash
 npm run build
 ```
 
-The build then copies the plugin into the vault's `.obsidian/plugins` folder. That folder defaults to my own vault on iCloud, so set `OBSIDIAN_PLUGINS_DIR` to yours:
+This produces `main.js` (and `styles.css` for `code-extension`) in the plugin folder. Copy `main.js`, `manifest.json`, and `styles.css` into `<your-vault>/.obsidian/plugins/<plugin-id>/`, or pass `OBSIDIAN_PLUGINS_DIR` to copy automatically on build:
 
 ```bash
-OBSIDIAN_PLUGINS_DIR="/path/to/vault/.obsidian/plugins" npm run build
+OBSIDIAN_PLUGINS_DIR="/path/to/your/vault/.obsidian/plugins" npm run build
 ```
 
-When the folder does not exist, the build still runs and skips the copy.
+## Testing
 
-Every plugin has tests that need nothing else installed:
+Each plugin includes typechecking and unit tests that need no external services:
 
 ```bash
+npm run check
 npm test
 ```
 
-`code-extension` and `dropdown-blocks` also have browser editor tests (`npm run test:editor`) built on the shared Obsidian stylesheet and Live Preview harness in `test-harness/`. `code-extension` adds a language-server suite (`npm run test:lsp`) as well. Set `PLAYWRIGHT_CORE` to the folder of `playwright-core` when running `test:editor`:
+`code-extension` also includes a live language-server integration suite (`npm run test:lsp`), and both `code-extension` and `dropdown-blocks` include headless Chromium editor tests (`npm run test:editor`) using Obsidian's real stylesheet via `test-harness/`. Set `PLAYWRIGHT_CORE` if `playwright-core` is installed outside `node_modules`, and `OBSIDIAN_ASAR` if Obsidian is installed in a non-default location:
 
 ```bash
 npm run test:lsp
-```
-
-```bash
 PLAYWRIGHT_CORE="/path/to/node_modules/playwright-core" npm run test:editor
 ```
 
 ## Credits
 
-`code-extension/src/OneDark-Pro.json` is the theme file from [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro), copied unchanged under its MIT license, which is in `code-extension/src/OneDark-Pro.LICENSE`. `code-extension/src/winter-is-coming-light.json` is the light theme file from [johnpapa/vscode-winteriscoming](https://github.com/johnpapa/vscode-winteriscoming), copied unchanged under its MIT license, which is in `code-extension/src/winter-is-coming-light.LICENSE`. The copy icon drawn in `code-extension/styles.css` is from [Lucide](https://lucide.dev), under its ISC license. Everything else is under the MIT license in `LICENSE`.
+- `code-extension/src/OneDark-Pro.json` is from [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro) (MIT license in `code-extension/src/OneDark-Pro.LICENSE`).
+- `code-extension/src/winter-is-coming-light.json` is from [johnpapa/vscode-winteriscoming](https://github.com/johnpapa/vscode-winteriscoming) (MIT license in `code-extension/src/winter-is-coming-light.LICENSE`).
+- The copy icon in `code-extension/src/styles.css` is from [Lucide](https://lucide.dev) (ISC license).
+- Everything else is MIT licensed (see `LICENSE`).
