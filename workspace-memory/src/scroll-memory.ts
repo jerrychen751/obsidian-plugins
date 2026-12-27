@@ -1,8 +1,9 @@
 import { Component, debounce, FileView, MarkdownView, type App, type WorkspaceLeaf } from "obsidian";
-import { rewriteKeys, type Position, type Positions } from "./positions";
+import { makePositionKey, MAX_EPHEMERAL_JSON_CHARS, parsePositionKey, rewriteKeys, type Position, type Positions } from "./positions";
 
 const SETTLE_MS = 2500; // keep re-applying for this long after the first time (the editor and PDFs lay out in steps)
-const SAVE_MS = 60000; // while positions keep changing, write them to disk at most this often
+const RESTORE_TIMEOUT_MS = 10_000; // drop unmounted tabs after this long so pending never leaks
+const SAVE_MS = 60_000; // while positions keep changing, write them to disk at most this often
 
 interface PendingRestore extends Position {
   // When the position was first applied, or 0 while the tab has not been on screen.
@@ -11,7 +12,11 @@ interface PendingRestore extends Position {
 
 export class ScrollMemory extends Component {
   private pending = new Map<WorkspaceLeaf, PendingRestore>();
+  private timers = new Set<number>();
+  private trackedDocuments = new WeakSet<Document>();
+  private restoreStartedAt = 0;
   private isDirty = false; // some positions are not on disk yet
+  private captureDebounced = debounce(() => this.capture(), 400, true);
   // Positions are served from memory, and the disk only matters across restarts. Every write also makes iCloud sync the file again, so this waits SAVE_MS after the first unsaved change, however long the scrolling goes on.
   private persist = debounce(() => void this.flush(), SAVE_MS);
 
@@ -25,21 +30,48 @@ export class ScrollMemory extends Component {
     super();
   }
 
-  onload(): void {
-    const { workspace, vault } = this.app;
-    const capture = debounce(() => this.capture(), 400, true);
-    this.registerDomEvent(document, "scroll", () => capture(), { capture: true });
+  private registerWindowEvents(doc: Document): void {
+    if (this.trackedDocuments.has(doc)) return;
+    this.trackedDocuments.add(doc);
+    this.registerDomEvent(doc, "scroll", () => this.captureDebounced(), { capture: true });
     // Any input from the user stops the re-applying, so it never fights them for the scroll position.
     for (const type of ["wheel", "keydown", "pointerdown"] as const) {
-      this.registerDomEvent(document, type, () => {
+      this.registerDomEvent(doc, type, () => {
         for (const [leaf, { firstApplied }] of this.pending) if (firstApplied) this.pending.delete(leaf);
       }, { capture: true });
     }
+  }
+
+  private scheduleTimer(fn: () => void, delayMs: number): void {
+    const id = window.setTimeout(() => {
+      this.timers.delete(id);
+      fn();
+    }, delayMs);
+    this.timers.add(id);
+  }
+
+  private clearTimers(): void {
+    for (const id of this.timers) window.clearTimeout(id);
+    this.timers.clear();
+  }
+
+  onload(): void {
+    const { workspace, vault } = this.app;
+    this.registerWindowEvents(document);
+    workspace.iterateAllLeaves((leaf) => {
+      this.registerWindowEvents(leaf.view.containerEl.ownerDocument);
+    });
+    this.registerEvent(workspace.on("window-open", (_win, windowObj) => {
+      this.registerWindowEvents(windowObj.document);
+    }));
     this.registerEvent(workspace.on("layout-change", () => this.applyPending()));
     this.registerEvent(workspace.on("active-leaf-change", () => this.applyPending()));
     // Renaming or moving a folder fires this for every file in it too.
     this.registerEvent(vault.on("rename", (file, oldPath) => {
       this.rewriteKeys((name, path) => [name, path === oldPath ? file.path : path]);
+    }));
+    this.registerEvent(vault.on("delete", (file) => {
+      this.rewriteKeys((name, path) => (path === file.path ? null : [name, path]));
     }));
     // Obsidian waits for the promises in tasks before it quits, so the last positions reach the disk.
     this.registerEvent(workspace.on("quit", (tasks) => {
@@ -51,7 +83,10 @@ export class ScrollMemory extends Component {
 
   onunload(): void {
     this.capture();
-    this.pending.clear(); // the timers that are still running find nothing to scroll
+    this.clearTimers();
+    this.pending.clear();
+    this.trackedDocuments = new WeakSet<Document>();
+    this.captureDebounced.cancel();
     void this.flush();
     this.persist.cancel();
   }
@@ -60,6 +95,7 @@ export class ScrollMemory extends Component {
   prepareSwitch(): void {
     this.capture();
     void this.flush();
+    this.clearTimers();
     this.pending.clear();
     this.current = null;
   }
@@ -73,10 +109,21 @@ export class ScrollMemory extends Component {
   // The tabs on screen now belong to another workspace without having been swapped, because they were saved under its name.
   adopt(name: string): void {
     if (this.current === null || name === this.current) return;
+    if (name === "") {
+      this.current = "";
+      return;
+    }
+    const previous = this.current;
     // capture skips the tabs in the background, so their positions are copied over from the old name.
     for (const [, key] of this.listTabs()) {
       const position = this.positions[key];
-      if (position) this.positions[name + key.slice(this.current.length)] = position;
+      const parsed = parsePositionKey(key);
+      if (position && parsed) {
+        this.positions[makePositionKey(name, parsed[1], parsed[2])] = position;
+      }
+    }
+    if (previous === "") {
+      rewriteKeys(this.positions, (ws, path) => (ws === "" ? null : [ws, path]));
     }
     this.current = name;
     this.isDirty = true;
@@ -89,6 +136,7 @@ export class ScrollMemory extends Component {
   }
 
   deleteWorkspace(deletedName: string): void {
+    if (this.current === deletedName) this.current = "";
     this.rewriteKeys((name, path) => (name === deletedName ? null : [name, path]));
   }
 
@@ -111,17 +159,19 @@ export class ScrollMemory extends Component {
 
   // Every tab with a file outside the sidebars, together with its key.
   private listTabs(): [WorkspaceLeaf, string][] {
+    if (this.current === null) return [];
     const { workspace } = this.app;
     const tabs: [WorkspaceLeaf, string][] = [];
-    const seen: Record<string, number> = {};
+    const seen = new Map<string, number>();
     workspace.iterateAllLeaves((leaf) => {
       // The outline and backlinks in the sidebars also report the open file.
       const root = leaf.getRoot();
       if (root === workspace.leftSplit || root === workspace.rightSplit) return;
       const path = leaf.view instanceof FileView ? leaf.view.file?.path : leaf.getViewState().state?.file;
       if (typeof path !== "string") return;
-      seen[path] = (seen[path] ?? 0) + 1;
-      tabs.push([leaf, `${this.current}::${path}::${seen[path]}`]);
+      const count = (seen.get(path) ?? 0) + 1;
+      seen.set(path, count);
+      tabs.push([leaf, makePositionKey(this.current!, path, count)]);
     });
     return tabs;
   }
@@ -159,7 +209,9 @@ export class ScrollMemory extends Component {
         position = { top: el.scrollTop };
       } else {
         try {
-          position = { e: JSON.parse(JSON.stringify(leaf.view.getEphemeralState())) };
+          const serialized = JSON.stringify(leaf.view.getEphemeralState());
+          if (serialized.length > MAX_EPHEMERAL_JSON_CHARS) continue;
+          position = { e: JSON.parse(serialized) as Record<string, unknown> };
         } catch {
           position = { e: {} }; // the state of some views refers to itself
         }
@@ -173,12 +225,14 @@ export class ScrollMemory extends Component {
   }
 
   private restore(): void {
+    this.clearTimers();
     this.pending.clear();
+    this.restoreStartedAt = Date.now();
     for (const [leaf, key] of this.listTabs()) {
       const position = this.positions[key];
       if (position) this.pending.set(leaf, { ...position, firstApplied: 0 });
     }
-    for (let delay = 50; delay <= 6000; delay += 250) window.setTimeout(() => this.applyPending(), delay);
+    for (let delay = 50; delay <= 6000; delay += 250) this.scheduleTimer(() => this.applyPending(), delay);
   }
 
   private applyPending(): void {
@@ -191,15 +245,19 @@ export class ScrollMemory extends Component {
       if (!this.isLoaded(leaf)) continue; // Obsidian loads a tab in the background once it is opened
       const el = this.findScroller(leaf);
       if (!el) {
-        this.pending.delete(leaf);
-        if (pending.e && Object.keys(pending.e).length > 0) leaf.view.setEphemeralState(pending.e);
+        if (pending.line === undefined && pending.top === undefined) {
+          this.pending.delete(leaf);
+          if (pending.e && Object.keys(pending.e).length > 0) leaf.view.setEphemeralState(pending.e);
+        } else if (now - this.restoreStartedAt > RESTORE_TIMEOUT_MS) {
+          this.pending.delete(leaf);
+        }
         continue;
       }
       if (el.clientHeight === 0) continue; // not on screen yet
 
       if (!pending.firstApplied) {
         pending.firstApplied = now;
-        for (let delay = 100; delay <= SETTLE_MS + 200; delay += 200) window.setTimeout(() => this.applyPending(), delay);
+        for (let delay = 100; delay <= SETTLE_MS + 200; delay += 200) this.scheduleTimer(() => this.applyPending(), delay);
       }
       if (leaf.view instanceof MarkdownView && pending.line !== undefined) {
         const line = this.getScrollLine(leaf);
