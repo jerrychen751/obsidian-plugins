@@ -1,4 +1,5 @@
 import { finishRenderMath, ItemView, loadMathJax, MarkdownView, Notice, Plugin, renderMath, SearchComponent, setIcon, stripHeadingForLink, type HeadingCache, type HoverParent, type HoverPopover, type TFile } from "obsidian";
+import { parseHeadingTokens } from "./heading-text";
 import { moveSection, type DropPlace } from "./move-section";
 
 const VIEW_TYPE = "structured-outline";
@@ -26,11 +27,19 @@ interface DraggedHeading {
 declare module "obsidian" {
   interface App {
     // Obsidian's own drag and drop, which is not in its public types.
-    dragManager: {
-      handleDrag(el: HTMLElement, start: (evt: DragEvent) => DraggedHeading | null): void;
-      handleDrop(el: HTMLElement, over: (evt: DragEvent, dragged: DraggedHeading, isOver: boolean) => { dropEffect: "move"; hoverEl: HTMLElement; hoverClass: string } | null): void;
+    dragManager?: {
+      handleDrag?(el: HTMLElement, start: (evt: DragEvent) => DraggedHeading | null): void;
+      handleDrop?(el: HTMLElement, over: (evt: DragEvent, dragged: DraggedHeading, isOver: boolean) => { dropEffect: "move"; hoverEl: HTMLElement; hoverClass: string } | null): void;
     };
   }
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
 }
 
 class OutlineView extends ItemView implements HoverParent {
@@ -42,11 +51,13 @@ class OutlineView extends ItemView implements HoverParent {
   private collapsedKeys = new Map<string, Set<string>>();
   private query = "";
   private jumpedAt = 0;
-  private headerEl = createDiv("nav-header");
-  private buttonsEl = this.headerEl.createDiv("nav-buttons-container");
-  private levelEl = this.buttonsEl.createEl("input", { type: "range", cls: "structured-outline-level", attr: { step: 1, "aria-label": "Deepest heading level to show" } });
-  private treeEl = this.contentEl.createDiv("structured-outline");
-  private emptyEl = this.contentEl.createDiv({ cls: "pane-empty", text: "No headings found." });
+  private scrollRafId: number | undefined;
+  private trackedDocuments = new WeakSet<Document>();
+  private headerEl!: HTMLElement;
+  private buttonsEl!: HTMLElement;
+  private levelEl!: HTMLInputElement;
+  private treeEl!: HTMLElement;
+  private emptyEl!: HTMLElement;
 
   getViewType(): string {
     return VIEW_TYPE;
@@ -91,6 +102,24 @@ class OutlineView extends ItemView implements HoverParent {
     this.setActive(current);
   }
 
+  private scheduleSyncActive(): void {
+    if (this.scrollRafId !== undefined) return;
+    this.scrollRafId = window.requestAnimationFrame(() => {
+      this.scrollRafId = undefined;
+      this.syncActive();
+    });
+  }
+
+  private watchDocumentScroll(doc: Document): void {
+    if (this.trackedDocuments.has(doc)) return;
+    this.trackedDocuments.add(doc);
+    const nodeCtor = doc.defaultView?.Node ?? Node;
+    // Scroll events do not bubble, so one capturing listener per window hears the note's scroller in both editing and reading view.
+    this.registerDomEvent(doc, "scroll", (evt) => {
+      if (evt.target instanceof nodeCtor && this.note?.contentEl.contains(evt.target)) this.scheduleSyncActive();
+    }, { capture: true });
+  }
+
   private setCollapsed(item: OutlineItem, isCollapsed: boolean): void {
     item.el.toggleClass("is-collapsed", isCollapsed);
     const path = this.note?.file?.path;
@@ -111,15 +140,20 @@ class OutlineView extends ItemView implements HoverParent {
 
   // Puts the slider at the deepest level that is on screen, since a click on an arrow can change it too.
   private syncLevel(): void {
+    if (this.items.length === 0) {
+      this.levelEl.toggle(false);
+      return;
+    }
     const levels = this.items.map((item) => item.heading.level);
     this.levelEl.toggle(new Set(levels).size > 1);
     const hidden = new Set<OutlineItem>();
     for (const item of this.items) {
       if (item.parent && (hidden.has(item.parent) || item.parent.el.hasClass("is-collapsed"))) hidden.add(item);
     }
+    const visibleLevels = this.items.filter((item) => !hidden.has(item)).map((item) => item.heading.level);
     this.levelEl.min = String(Math.min(...levels));
     this.levelEl.max = String(Math.max(...levels));
-    this.levelEl.value = String(Math.max(...this.items.filter((item) => !hidden.has(item)).map((item) => item.heading.level)));
+    this.levelEl.value = String(visibleLevels.length > 0 ? Math.max(...visibleLevels) : Math.min(...levels));
   }
 
   private findDrop(evt: DragEvent, dragged: OutlineItem): { target: OutlineItem; place: DropPlace } | null {
@@ -137,30 +171,49 @@ class OutlineView extends ItemView implements HoverParent {
   private async dropSection(dragged: OutlineItem, target: OutlineItem, place: DropPlace): Promise<void> {
     const { note, items } = this;
     if (!note?.file) return;
-    const move = (text: string): string => {
+    const fromIndex = items.indexOf(dragged);
+    const toIndex = items.indexOf(target);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const moveWithRanges = (text: string, ranges: { start: number; end: number }[]): string => {
       // Obsidian lists the headings a moment after each edit, and until then their offsets point at the wrong text.
-      if (!items.every(({ heading: { heading, position } }) => text.slice(position.start.offset, position.end.offset).includes(heading))) {
+      if (!items.every(({ heading: { heading } }, idx) => {
+        const range = ranges[idx];
+        return range !== undefined && text.slice(range.start, range.end).includes(heading);
+      })) {
         new Notice("The outline is still catching up with your edit. Try again in a moment.");
         return text;
       }
-      const spots = items.map(({ heading }) => ({ level: heading.level, start: heading.position.start.offset }));
-      const moved = moveSection(text, spots, items.indexOf(dragged), items.indexOf(target), place);
-      if (moved === null) new Notice("This section has headings that would end up below level 6.");
+      const spots = items.map(({ heading }, idx) => ({ level: heading.level, start: ranges[idx]!.start }));
+      const moved = moveSection(text, spots, fromIndex, toIndex, place);
+      if (moved === null) new Notice("Could not move this section here (it would exceed heading level 6 or re-level an underlined heading).");
       return moved ?? text;
     };
 
     if (note.getMode() === "preview") {
-      await this.app.vault.process(note.file, move);
+      await this.app.vault.process(note.file, (text) =>
+        moveWithRanges(text, items.map(({ heading: { position } }) => ({ start: position.start.offset, end: position.end.offset }))),
+      );
       return;
     }
-    // Only the part that differs is replaced, so one undo reverts the move and the rest of the editor stays as it is.
+
+    // In edit mode CodeMirror normalizes CRLF to LF, so convert line/col positions through editor.posToOffset.
     const text = note.editor.getValue();
-    const moved = move(text);
+    const ranges = items.map(({ heading: { position } }) => ({
+      start: note.editor.posToOffset({ line: position.start.line, ch: position.start.col }),
+      end: note.editor.posToOffset({ line: position.end.line, ch: position.end.col }),
+    }));
+    const moved = moveWithRanges(text, ranges);
     if (moved === text) return;
+
     let start = 0;
-    while (text[start] === moved[start]) start += 1;
+    while (start < text.length && start < moved.length && text[start] === moved[start]) start += 1;
     let tail = 0;
     while (tail < Math.min(text.length, moved.length) - start && text.at(-1 - tail) === moved.at(-1 - tail)) tail += 1;
+    // Avoid splitting a UTF-16 surrogate pair at either edit boundary.
+    if (start > 0 && isHighSurrogate(text.charCodeAt(start - 1))) start -= 1;
+    if (tail > 0 && (isLowSurrogate(text.charCodeAt(text.length - tail)) || isLowSurrogate(moved.charCodeAt(moved.length - tail)))) tail -= 1;
+
     note.editor.replaceRange(moved.slice(start, moved.length - tail), note.editor.offsetToPos(start), note.editor.offsetToPos(text.length - tail));
     // The outline follows the saved note, and Obsidian would otherwise wait two seconds to save it.
     await note.save();
@@ -227,10 +280,11 @@ class OutlineView extends ItemView implements HoverParent {
         note.setEphemeralState({ line: item.heading.position.start.line });
       });
       selfEl.addEventListener("mouseover", (event) => {
+        if (!file) return;
         const linktext = `#${stripHeadingForLink(item.heading.heading)}`;
-        this.app.workspace.trigger("hover-link", { event, source: VIEW_TYPE, hoverParent: this, targetEl: selfEl, linktext, sourcePath: file?.path });
+        this.app.workspace.trigger("hover-link", { event, source: VIEW_TYPE, hoverParent: this, targetEl: selfEl, linktext, sourcePath: file.path });
       });
-      this.app.dragManager.handleDrag(selfEl, () => file && {
+      this.app.dragManager?.handleDrag?.(selfEl, () => file && {
         source: VIEW_TYPE,
         type: "heading",
         icon: "heading-glyph",
@@ -243,7 +297,7 @@ class OutlineView extends ItemView implements HoverParent {
       ancestors.push(item);
     }
     // MathJax collects the styles its output needs and adds them to the page in this one call.
-    void finishRenderMath();
+    void finishRenderMath().catch(() => undefined);
     this.applyFilter();
     this.syncLevel();
   }
@@ -252,6 +306,7 @@ class OutlineView extends ItemView implements HoverParent {
     // The outline itself becomes the active tab when clicked, so the note comes from the main area's most recent tab.
     const recent = this.app.workspace.getMostRecentLeaf()?.view;
     this.note = recent instanceof MarkdownView ? recent : null;
+    if (this.note) this.watchDocumentScroll(this.note.contentEl.ownerDocument);
     const file = this.note?.file ?? null;
     const headings = file ? (this.app.metadataCache.getFileCache(file)?.headings ?? []) : [];
 
@@ -267,6 +322,16 @@ class OutlineView extends ItemView implements HoverParent {
   }
 
   async onOpen(): Promise<void> {
+    this.headerEl?.remove();
+    this.contentEl.empty();
+    this.signature = "";
+    this.query = "";
+    this.headerEl = createDiv("nav-header");
+    this.buttonsEl = this.headerEl.createDiv("nav-buttons-container");
+    this.levelEl = this.buttonsEl.createEl("input", { type: "range", cls: "structured-outline-level", attr: { step: 1, "aria-label": "Deepest heading level to show" } });
+    this.treeEl = this.contentEl.createDiv("structured-outline");
+    this.emptyEl = this.contentEl.createDiv({ cls: "pane-empty", text: "No headings found." });
+
     this.containerEl.insertBefore(this.headerEl, this.contentEl);
     for (const [icon, label, isCollapsed] of [["chevrons-up-down", "Expand all", false], ["chevrons-down-up", "Collapse all", true]] as const) {
       const buttonEl = this.buttonsEl.createDiv({ cls: "clickable-icon nav-action-button", attr: { "aria-label": label } });
@@ -289,7 +354,7 @@ class OutlineView extends ItemView implements HoverParent {
       this.syncActive();
     });
 
-    this.app.dragManager.handleDrop(this.treeEl, (evt, dragged, isOver) => {
+    this.app.dragManager?.handleDrop?.(this.treeEl, (evt, dragged, isOver) => {
       const drop = dragged.source === VIEW_TYPE ? this.findDrop(evt, dragged.item) : null;
       if (!drop) return null;
       if (!isOver) void this.dropSection(dragged.item, drop.target, drop.place);
@@ -297,49 +362,69 @@ class OutlineView extends ItemView implements HoverParent {
     });
 
     // A refresh renders math, so MathJax loads before any event can ask for one.
-    await loadMathJax();
-    const { workspace, metadataCache } = this.app;
+    try {
+      await loadMathJax();
+    } catch {
+      // Render headings without MathJax if loading fails.
+    }
+    const { workspace, metadataCache, vault } = this.app;
     this.registerEvent(workspace.on("active-leaf-change", () => this.refresh()));
     this.registerEvent(workspace.on("file-open", () => this.refresh()));
     this.registerEvent(workspace.on("layout-change", () => this.refresh()));
+    this.registerEvent(workspace.on("window-open", (_win, windowObj) => {
+      this.watchDocumentScroll(windowObj.document);
+    }));
     this.registerEvent(metadataCache.on("changed", (file) => {
       if (file === this.note?.file) this.refresh();
     }));
-    // Scroll events do not bubble, so one capturing listener on the document hears the note's scroller in both editing and reading view.
-    this.registerDomEvent(document, "scroll", (evt) => {
-      if (evt.target instanceof Node && this.note?.contentEl.contains(evt.target)) this.syncActive();
-    }, { capture: true });
+    this.registerEvent(vault.on("rename", (file, oldPath) => {
+      const existing = this.collapsedKeys.get(oldPath);
+      if (existing) {
+        this.collapsedKeys.set(file.path, existing);
+        this.collapsedKeys.delete(oldPath);
+      }
+    }));
+    this.registerEvent(vault.on("delete", (file) => {
+      this.collapsedKeys.delete(file.path);
+    }));
+
+    this.watchDocumentScroll(document);
+    workspace.iterateAllLeaves((leaf) => {
+      this.watchDocumentScroll(leaf.view.containerEl.ownerDocument);
+    });
 
     this.refresh();
   }
 
   async onClose(): Promise<void> {
-    this.headerEl.remove();
+    if (this.scrollRafId !== undefined) {
+      window.cancelAnimationFrame(this.scrollRafId);
+      this.scrollRafId = undefined;
+    }
+    this.trackedDocuments = new WeakSet<Document>();
+    this.note = null;
+    this.headerEl?.remove();
+    this.contentEl.empty();
+    this.items = [];
+    this.activeItem = null;
+    this.signature = "";
   }
 }
 
 function renderHeadingText(el: HTMLElement, source: string): void {
-  // Alternatives, in order: `code`, $$math$$, and $math$ under Obsidian's rules (no space inside either $, no digit after the closing one).
-  const span = /(`+)(.+?)\1|\$\$(.+?)\$\$|(?<!\\)\$(?!\s)((?:\\.|[^$\\])+?)(?<!\s)\$(?!\d)/g;
-  let end = 0;
-  for (const match of source.matchAll(span)) {
-    const [whole, , code, displayMath, inlineMath] = match;
-    el.appendText(stripMarkup(source.slice(end, match.index)));
-    if (code !== undefined) el.createEl("code", { text: code.trim() });
-    else el.appendChild(renderMath(displayMath ?? inlineMath ?? "", false));
-    end = match.index + whole.length;
+  for (const token of parseHeadingTokens(source)) {
+    if (token.kind === "text") {
+      el.appendText(token.value);
+    } else if (token.kind === "code") {
+      el.createEl("code", { text: token.value });
+    } else {
+      try {
+        el.appendChild(renderMath(token.value, false));
+      } catch {
+        el.appendText(`$${token.value}$`);
+      }
+    }
   }
-  el.appendText(stripMarkup(source.slice(end)));
-}
-
-function stripMarkup(text: string): string {
-  return text
-    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, "$1")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
-    .replace(/(\*\*|__|~~|==)(.+?)\1/g, "$2")
-    .replace(/(?<![\w\\])([*_])(.+?)\1(?!\w)/g, "$2")
-    .replace(/\\([\\`*_{}[\]()#+\-.!$|~=<>])/g, "$1");
 }
 
 export default class StructuredOutlinePlugin extends Plugin {
@@ -353,7 +438,7 @@ export default class StructuredOutlinePlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.registerView(VIEW_TYPE, (leaf) => new OutlineView(leaf));
-    this.registerHoverLinkSource(VIEW_TYPE, { display: this.manifest.name, defaultMod: true });
+    this.registerHoverLinkSource?.(VIEW_TYPE, { display: this.manifest.name, defaultMod: true });
     this.addCommand({ id: "open", name: "Open", callback: () => void this.openView() });
 
     // The tab is added to the right sidebar once, on first run. After that Obsidian restores it with the layout, and closing it is respected.

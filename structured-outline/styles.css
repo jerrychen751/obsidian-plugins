@@ -4,7 +4,7 @@
 }
 
 .structured-outline .tree-item.is-collapsed > .tree-item-self .collapse-icon svg.svg-icon {
-  transform: rotate(calc(var(--direction) * -1 * 90deg));
+  transform: rotate(calc(var(--direction, 1) * -1 * 90deg));
 }
 
 /* A filter shows every match, including one inside a collapsed heading. */
@@ -20,25 +20,25 @@
   font-size: var(--code-size);
 }
 
-/* Each depth has its own color for the line that ties a heading to the ones under it. */
+/* Each depth has its own theme-adaptive color for the line that ties a heading to the ones under it. */
 .structured-outline .tree-item-children {
-  --nav-indentation-guide-color: #fd8b1f;
+  --nav-indentation-guide-color: var(--color-orange);
 }
 
 .structured-outline .tree-item-children .tree-item-children {
-  --nav-indentation-guide-color: #ffdf00;
+  --nav-indentation-guide-color: var(--color-yellow);
 }
 
 .structured-outline .tree-item-children .tree-item-children .tree-item-children {
-  --nav-indentation-guide-color: #07eb23;
+  --nav-indentation-guide-color: var(--color-green);
 }
 
 .structured-outline .tree-item-children .tree-item-children .tree-item-children .tree-item-children {
-  --nav-indentation-guide-color: #2d8ff0;
+  --nav-indentation-guide-color: var(--color-blue);
 }
 
 .structured-outline .tree-item-children .tree-item-children .tree-item-children .tree-item-children .tree-item-children {
-  --nav-indentation-guide-color: #bc01e2;
+  --nav-indentation-guide-color: var(--color-purple);
 }
 
 /* The line shows where a dragged section would land: above the whole section, below it, or in it. */

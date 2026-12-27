@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parseHeadingTokens, stripMarkup } from "../src/heading-text.ts";
 import { moveSection, type DropPlace } from "../src/move-section.ts";
 
 const note = `intro
@@ -74,4 +75,46 @@ test("every move keeps every line of the note", () => {
       }
     }
   }
+});
+
+test("handles CRLF endings, indented ATX headings, Setext headings, and out-of-bounds indices", () => {
+  const crlf = "# A\r\na\r\n\r\n# B\r\nb\r\n";
+  const crlfHeadings = [
+    { level: 1, start: 0 },
+    { level: 1, start: crlf.indexOf("# B") },
+  ];
+  assert.equal(moveSection(crlf, crlfHeadings, 1, 0, "before"), "# B\r\nb\r\n\r\n# A\r\na\r\n");
+  assert.equal(moveSection(crlf, crlfHeadings, -1, 0, "before"), null);
+  assert.equal(moveSection(crlf, crlfHeadings, 0, 5, "before"), null);
+
+  const indented = "  # A\na\n# B\nb\n";
+  const indHeadings = [
+    { level: 1, start: 0 },
+    { level: 1, start: indented.indexOf("# B") },
+  ];
+  assert.equal(moveSection(indented, indHeadings, 0, 1, "inside"), "# B\nb\n  ## A\na\n");
+
+  const setext = "A\n===\na\n\n# B\nb\n";
+  const setextHeadings = [
+    { level: 1, start: 0 },
+    { level: 1, start: setext.indexOf("# B") },
+  ];
+  assert.equal(moveSection(setext, setextHeadings, 0, 1, "inside"), null, "re-leveling a Setext heading returns null");
+  assert.equal(moveSection(setext, setextHeadings, 0, 1, "after"), "# B\nb\n\nA\n===\na\n", "same-level move of a Setext heading succeeds");
+});
+
+test("parses heading math, code, escapes, prices, and adjacent emphasis without lookbehinds", () => {
+  assert.deepEqual(parseHeadingTokens("Cost \\$5 and $10 vs $x + 1$ with `$y$` and $$z^2$$"), [
+    { kind: "text", value: "Cost $5 and $10 vs " },
+    { kind: "math", value: "x + 1" },
+    { kind: "text", value: " with " },
+    { kind: "code", value: "$y$" },
+    { kind: "text", value: " and " },
+    { kind: "math", value: "z^2" },
+  ]);
+  assert.equal(stripMarkup("*alpha* *beta* _gamma_ [[path|Label]] **bold** <span>hi</span>"), "alpha beta gamma Label bold hi");
+  assert.deepEqual(parseHeadingTokens("$$a \\$$$ tail"), [
+    { kind: "math", value: "a \\$" },
+    { kind: "text", value: " tail" },
+  ]);
 });
