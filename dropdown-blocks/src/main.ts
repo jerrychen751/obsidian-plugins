@@ -168,10 +168,9 @@ function dispatchToggle(view: EditorView, markerStart: number): void {
     ensureSyntaxTree(view.state, parseTo, 50);
   }
 
-  const effects: StateEffect<unknown>[] = [toggleDropdownEffect.of(markerStart)];
+  const effects: StateEffect<unknown>[] = [toggleDropdownEffect.of(markerStart), setEditingTitleEffect.of(undefined)];
   if (isCollapsing) {
     const clamped = clampSelectionOutOfCollapsed(view.state.selection, [item]);
-    if (clamped.moved) effects.push(setEditingTitleEffect.of(undefined));
     view.dispatch({ effects, selection: clamped.selection });
   } else {
     view.dispatch({ effects, selection: view.state.selection });
@@ -792,7 +791,8 @@ const dropdownInteractionPlugin = ViewPlugin.fromClass(
       this.onMouseDown = (event) => {
         this.pendingToggleMarker = undefined;
         if (event.button !== 0 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-        const target = event.target instanceof Element ? event.target : null;
+        const rawTarget = event.target;
+        const target = rawTarget instanceof Element ? rawTarget : rawTarget instanceof Node ? rawTarget.parentElement : null;
         if (!target || target.closest(INTERACTIVE_TITLE_SELECTOR)) return;
         if (!target.closest(".dropdown-title-line")) return;
 
@@ -802,22 +802,23 @@ const dropdownInteractionPlugin = ViewPlugin.fromClass(
         if (!hit || !hit.isOnTitle) return;
         if (fieldState.editingTitle === hit.item.titleEnd) return;
 
-        if (event.detail === 1) {
-          this.pendingToggleMarker = hit.item.titleEnd;
-          event.preventDefault();
-        }
+        this.pendingToggleMarker = hit.item.titleEnd;
+        event.preventDefault();
+        event.stopPropagation();
       };
 
       this.onClick = (event) => {
         const marker = this.pendingToggleMarker;
         this.pendingToggleMarker = undefined;
         if (marker === undefined || event.button !== 0 || event.altKey) return;
-        const target = event.target instanceof Element ? event.target : null;
+        const rawTarget = event.target;
+        const target = rawTarget instanceof Element ? rawTarget : rawTarget instanceof Node ? rawTarget.parentElement : null;
         if (!target || target.closest(INTERACTIVE_TITLE_SELECTOR)) return;
         const hit = this.findBlockAtEvent(event);
         if (!hit || !hit.isOnTitle || hit.item.titleEnd !== marker) return;
 
         event.preventDefault();
+        event.stopPropagation();
         dispatchToggle(this.view, marker);
       };
 
@@ -832,8 +833,9 @@ const dropdownInteractionPlugin = ViewPlugin.fromClass(
       scrollDOM.addEventListener("mousemove", this.onMouseMove, { passive: true });
       scrollDOM.addEventListener("mouseleave", this.onMouseLeave, { passive: true });
       scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
-      contentDOM.addEventListener("mousedown", this.onMouseDown);
-      contentDOM.addEventListener("click", this.onClick);
+      // Use capture phase so title clicks intercept before CM6's bubble-phase mousedown moves selection into edit mode.
+      contentDOM.addEventListener("mousedown", this.onMouseDown, true);
+      contentDOM.addEventListener("click", this.onClick, true);
       contentDOM.addEventListener("blur", this.onBlur);
     }
 
@@ -873,8 +875,8 @@ const dropdownInteractionPlugin = ViewPlugin.fromClass(
       scrollDOM.removeEventListener("mousemove", this.onMouseMove);
       scrollDOM.removeEventListener("mouseleave", this.onMouseLeave);
       scrollDOM.removeEventListener("scroll", this.onScroll);
-      contentDOM.removeEventListener("mousedown", this.onMouseDown);
-      contentDOM.removeEventListener("click", this.onClick);
+      contentDOM.removeEventListener("mousedown", this.onMouseDown, true);
+      contentDOM.removeEventListener("click", this.onClick, true);
       contentDOM.removeEventListener("blur", this.onBlur);
     }
   },

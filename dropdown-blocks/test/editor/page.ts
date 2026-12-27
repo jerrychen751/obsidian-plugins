@@ -1,4 +1,4 @@
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import DropdownBlocksPlugin from "../../src/main";
 import { createObsidianLivePreview } from "../../../test-harness/live-preview.ts";
@@ -28,16 +28,21 @@ window.editors = new Map();
 window.createDropdownEditor = (parent, id, doc) => {
   const plugin = new (DropdownBlocksPlugin as unknown as new () => StubPlugin & { onload(): void })();
   plugin.onload();
+  // Mirror Obsidian's real EditorView lifecycle: construct EditorView first so CM6 attaches InputState listeners before Compartment.reconfigure mounts plugin extensions.
+  const dynamicExtensions = new Compartment();
   const view = new EditorView({
     parent,
     state: EditorState.create({
       doc,
-      extensions: [
-        createObsidianLivePreview(true),
-        EditorView.lineWrapping,
-        ...plugin.editorExtensions,
-      ],
+      extensions: dynamicExtensions.of([]),
     }),
+  });
+  view.dispatch({
+    effects: dynamicExtensions.reconfigure([
+      createObsidianLivePreview(true),
+      EditorView.lineWrapping,
+      ...plugin.editorExtensions,
+    ]),
   });
   const editor = createEditorAdapter(view);
   records.set(id, { view, plugin, editor });

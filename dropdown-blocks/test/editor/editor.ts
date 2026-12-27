@@ -209,11 +209,19 @@ try {
   const hoverChevronCount = await page.evaluate(() => document.querySelectorAll("#main .dropdown-box.is-collapsed.is-hovered").length);
   assert.equal(hoverChevronCount, 1, "hovering chevron widget keeps hover overview box alive");
 
-  // 4. Click anywhere on title text expands and immediately formats Live Preview Markdown despite capture-phase mousedown gate.
-  await page.mouse.click(collapsedHeader.titleX, collapsedHeader.titleY);
+  // 4. Click directly on italicized title text expands and shrinks (including rapid back-to-back clicks) without entering edit mode or exposing raw markdown.
+  const italicTitlePos = await page.evaluate(() => {
+    const em = document.querySelector<HTMLElement>("#main .dropdown-title-line .cm-em");
+    if (!em) return null;
+    const rect = em.getBoundingClientRect();
+    return { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 };
+  });
+  assert(italicTitlePos, "first dropdown title renders italicized .cm-em text");
+  await page.mouse.click(italicTitlePos.x, italicTitlePos.y);
   await waitFrames();
   const expandedState = await page.evaluate(() => {
     const root = document.querySelector("#main")!;
+    const header = root.querySelector<HTMLElement>(".dropdown-title-line")!;
     const bodyLines = [...root.querySelectorAll<HTMLElement>(".dropdown-body-line")];
     const strongTexts = [...root.querySelectorAll(".cm-strong")].map((el) => el.textContent);
     const bodyText = bodyLines.map((el) => el.textContent ?? "").join("\n");
@@ -227,6 +235,9 @@ try {
       hasRawBold: bodyText.includes("**Context:**") || bodyText.includes("**Action:**"),
       rawUnformattedBullets,
       listBullets,
+      isClickToToggle: header.classList.contains("is-click-to-toggle"),
+      isEditingTitle: header.classList.contains("is-editing-title"),
+      hasRawItalicStars: (header.textContent ?? "").includes("*"),
     };
   });
   assert(expandedState.bodyCount >= 10, `dropdown expanded with body lines: ${expandedState.bodyCount}`);
@@ -234,6 +245,31 @@ try {
   assert.equal(expandedState.hasRawBold, false, "no raw ** markers visible after expand");
   assert.equal(expandedState.rawUnformattedBullets, 0, "no unformatted '- ' bullet lines after expand");
   assert(expandedState.listBullets >= 2, `bullets rendered immediately on expand: ${expandedState.listBullets}`);
+  assert.equal(expandedState.isClickToToggle, true, "clicking title text stays in click-to-toggle mode");
+  assert.equal(expandedState.isEditingTitle, false, "clicking title text does not enter title-edit mode");
+  assert.equal(expandedState.hasRawItalicStars, false, "clicking italicized title keeps * markers hidden");
+
+  // Rapid second click on italicized title text collapses back cleanly instead of selecting text or entering edit mode.
+  await page.mouse.click(italicTitlePos.x, italicTitlePos.y);
+  await waitFrames();
+  const collapsedByTitleClick = await page.evaluate(() => {
+    const root = document.querySelector("#main")!;
+    const header = root.querySelector<HTMLElement>(".dropdown-title-line")!;
+    return {
+      bodyCount: root.querySelectorAll(".dropdown-body-line").length,
+      isCollapsed: header.classList.contains("dropdown-is-collapsed"),
+      isEditingTitle: header.classList.contains("is-editing-title"),
+    };
+  });
+  assert.deepEqual(
+    collapsedByTitleClick,
+    { bodyCount: 0, isCollapsed: true, isEditingTitle: false },
+    "clicking italicized title text collapses the open dropdown cleanly",
+  );
+  await page.mouse.click(italicTitlePos.x, italicTitlePos.y);
+  await waitFrames();
+  const reExpandedBodyCount = await page.evaluate(() => document.querySelectorAll("#main .dropdown-body-line").length);
+  assert(reExpandedBodyCount >= 10, "clicking italicized title text expands the dropdown again");
 
   // 5. Unhovered expanded dropdown keeps a persistent neutral box outline with transparent fill, and its collapsed nested dropdown shows a compact inset box.
   await page.mouse.move(0, 0);
@@ -498,8 +534,27 @@ try {
   assert.equal(editState.lineNumber, 2, "edit button puts cursor on title line");
   assert.equal(editState.hasRawMarker, false, "title edit keeps %%dropdown%% marker hidden");
 
-  // 8. Collapse and verify Shift+End on collapsed title extends only to titleEnd, not into hidden body.
+  // 8. Collapse via chevron exits title-edit mode so title text clicks toggle again, then verify Shift+End stops at titleEnd.
   await page.locator("#main .dropdown-chevron").first().click();
+  await waitFrames();
+  const afterChevronCollapse = await page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>("#main .dropdown-title-line")!;
+    return {
+      isCollapsed: header.classList.contains("dropdown-is-collapsed"),
+      isClickToToggle: header.classList.contains("is-click-to-toggle"),
+      isEditingTitle: header.classList.contains("is-editing-title"),
+    };
+  });
+  assert.deepEqual(
+    afterChevronCollapse,
+    { isCollapsed: true, isClickToToggle: true, isEditingTitle: false },
+    "chevron collapse clears title-edit mode",
+  );
+  await page.mouse.click(italicTitlePos.x, italicTitlePos.y);
+  await waitFrames();
+  const expandedAfterEditExit = await page.evaluate(() => document.querySelectorAll("#main .dropdown-body-line").length);
+  assert(expandedAfterEditExit >= 10, "clicking italicized title expands again after chevron exited edit mode");
+  await page.mouse.click(italicTitlePos.x, italicTitlePos.y);
   await waitFrames();
   const startPos = await page.evaluate(() => {
     const view = window.editors.get("main")!;
