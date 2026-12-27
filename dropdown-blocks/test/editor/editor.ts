@@ -74,7 +74,7 @@ function parseAlpha(color: string): number {
 try {
   await page.setContent(createObsidianLeafHtml([{ id: "main", width: "100%" }], "light"));
   await page.addStyleTag({ content: readObsidianStyles() });
-  await page.addStyleTag({ content: readFileSync(new URL("../../../code-extension/styles.css", import.meta.url), "utf8") });
+  await page.addStyleTag({ content: readFileSync(new URL("../../../code-extension/src/styles.css", import.meta.url), "utf8") });
   await page.addStyleTag({ content: readFileSync(new URL("../../styles.css", import.meta.url), "utf8") });
   await page.addStyleTag({
     content: ".markdown-source-view.mod-cm6 .cm-editor { height: 100%; } .markdown-source-view.mod-cm6 .cm-content { max-width: 820px; margin: 0 auto; padding: 32px 48px; }",

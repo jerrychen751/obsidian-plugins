@@ -55,6 +55,14 @@ const scrollIntoViewEffectType = (EditorView.scrollIntoView(0) as unknown as { t
 
 const INTERACTIVE_TITLE_SELECTOR =
   ".dropdown-chevron, .dropdown-edit-btn, a, input, button, .cm-hmd-internal-link, .cm-link, .cm-url, .external-link, .cm-hashtag, .cm-footref, .task-list-item-checkbox";
+const MAX_VISUAL_DEPTH = 6;
+
+function readDocLines(doc: Text): string[] {
+  const lines: string[] = [];
+  const iter = doc.iterLines();
+  while (!iter.next().done) lines.push(iter.value);
+  return lines;
+}
 
 interface ResolvedBlock {
   block: DropdownBlock;
@@ -151,7 +159,7 @@ function dispatchToggle(view: EditorView, markerStart: number): void {
   if (!isLivePreviewActive(view.state)) return;
   const fieldState = view.state.field(dropdownStateField, false);
   if (!fieldState) return;
-  const item = resolveBlocks(view.state.doc, fieldState.blocks).find((entry) => entry.titleEnd === markerStart);
+  const item = fieldState.resolved.find((entry) => entry.titleEnd === markerStart);
   if (!item) return;
 
   const isCollapsing = fieldState.expanded.has(markerStart);
@@ -193,6 +201,7 @@ class ChevronWidget extends WidgetType {
     const button = document.createElement("span");
     button.className = "dropdown-chevron";
     button.setAttribute("role", "button");
+    button.setAttribute("tabindex", "0");
     button.setAttribute("aria-label", this.isOpen ? "Collapse dropdown" : "Expand dropdown");
     button.setAttribute("aria-expanded", String(this.isOpen));
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -212,6 +221,12 @@ class ChevronWidget extends WidgetType {
       event.stopPropagation();
     });
     button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dispatchToggle(view, this.markerStart);
+    });
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       event.stopPropagation();
       dispatchToggle(view, this.markerStart);
@@ -237,6 +252,7 @@ class EditTitleWidget extends WidgetType {
     const button = document.createElement("span");
     button.className = "dropdown-edit-btn";
     button.setAttribute("role", "button");
+    button.setAttribute("tabindex", "0");
     button.setAttribute("aria-label", "Edit dropdown title");
     button.setAttribute("title", "Edit title");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -258,6 +274,12 @@ class EditTitleWidget extends WidgetType {
       event.stopPropagation();
     });
     button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      enterTitleEdit(view, this.markerStart, this.markerStart);
+    });
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       event.stopPropagation();
       enterTitleEdit(view, this.markerStart, this.markerStart);
@@ -417,6 +439,7 @@ function mapMarkerPos(
 
 interface DropdownState {
   blocks: DropdownBlock[];
+  resolved: ResolvedBlock[];
   // Character offset of openLine.from + titleEndCol for each expanded dropdown.
   expanded: Set<number>;
   hovered: number | undefined;
@@ -429,17 +452,18 @@ interface DropdownState {
 
 const dropdownStateField = StateField.define<DropdownState>({
   create(state): DropdownState {
-    const blocks = findDropdowns(state.doc.toString().split("\n"));
+    const blocks = findDropdowns(readDocLines(state.doc));
+    const resolved = resolveBlocks(state.doc, blocks);
     const expanded = new Set<number>();
     const isLive = isLivePreviewActive(state);
     const { decorations, atomic } = buildVisualState(state.doc, blocks, expanded, undefined, undefined, isLive);
-    return { blocks, expanded, hovered: undefined, editingTitle: undefined, decorations, atomic, isLive };
+    return { blocks, resolved, expanded, hovered: undefined, editingTitle: undefined, decorations, atomic, isLive };
   },
 
   update(value, tr): DropdownState {
     const isLive = isLivePreviewActive(tr.state);
-    const blocks = tr.docChanged ? findDropdowns(tr.newDoc.toString().split("\n")) : value.blocks;
-    const resolved = resolveBlocks(tr.newDoc, blocks);
+    const blocks = tr.docChanged ? findDropdowns(readDocLines(tr.newDoc)) : value.blocks;
+    const resolved = tr.docChanged ? resolveBlocks(tr.newDoc, blocks) : value.resolved;
     const validMarkers = new Set(resolved.map((item) => item.titleEnd));
 
     let stateChanged = tr.docChanged || isLive !== value.isLive;
@@ -549,7 +573,7 @@ const dropdownStateField = StateField.define<DropdownState>({
     if (!stateChanged) return value;
 
     const { decorations, atomic } = buildVisualState(tr.newDoc, blocks, expanded, hovered, editingTitle, isLive);
-    return { blocks, expanded, hovered, editingTitle, decorations, atomic, isLive };
+    return { blocks, resolved, expanded, hovered, editingTitle, decorations, atomic, isLive };
   },
 
   provide(field) {
@@ -596,7 +620,7 @@ const dropdownVisualLayer = layer({
     const maxScrollRight = view.scrollDOM.scrollWidth * scaleX - 2 * scaleX;
     const indentStep = 22 * scaleX;
 
-    const resolved = resolveBlocks(view.state.doc, fieldState.blocks);
+    const resolved = fieldState.resolved;
     const { from: vpFrom, to: vpTo } = view.viewport;
     const markers: RectangleMarker[] = [];
 
@@ -614,7 +638,7 @@ const dropdownVisualLayer = layer({
         const lastPos =
           isOpen && hoveredItem.block.closeLine > hoveredItem.block.openLine + 1 ? hoveredItem.closeFrom - 1 : hoveredItem.openFrom;
         const lastBlock = view.lineBlockAt(lastPos);
-        const depthOffset = hoveredItem.block.depth * indentStep;
+        const depthOffset = Math.min(hoveredItem.block.depth, MAX_VISUAL_DEPTH) * indentStep;
         const left = isRtl
           ? Math.max(2 * scaleX, contentLeft - 4 * scaleX)
           : Math.max(2 * scaleX, contentLeft + depthOffset - 6 * scaleX);
@@ -642,7 +666,7 @@ const dropdownVisualLayer = layer({
 
       const firstBody = view.lineBlockAt(item.openTo + 1);
       const lastBody = view.lineBlockAt(item.closeFrom - 1);
-      const depthOffset = item.block.depth * indentStep;
+      const depthOffset = Math.min(item.block.depth, MAX_VISUAL_DEPTH) * indentStep;
       const guideWidth = Math.max(1, scaleX);
       const guideLeft = isRtl
         ? contentRight - depthOffset - 10 * scaleX - guideWidth
@@ -683,7 +707,7 @@ const dropdownBodyWidgetIndenter = ViewPlugin.fromClass(
 
     private collectWidgets(): Array<{ el: HTMLElement; depth: number | undefined }> {
       const fieldState = this.view.state.field(dropdownStateField, false);
-      const resolved = fieldState && fieldState.isLive ? resolveBlocks(this.view.state.doc, fieldState.blocks) : [];
+      const resolved = fieldState && fieldState.isLive ? fieldState.resolved : [];
       const results: Array<{ el: HTMLElement; depth: number | undefined }> = [];
 
       for (const child of Array.from(this.view.contentDOM.children)) {
@@ -720,6 +744,16 @@ const dropdownBodyWidgetIndenter = ViewPlugin.fromClass(
 
     docViewUpdate(): void {
       this.view.requestMeasure(this.measureReq);
+    }
+
+    destroy(): void {
+      for (const child of Array.from(this.view.contentDOM.children)) {
+        if (!(child instanceof HTMLElement)) continue;
+        if (child.classList.contains("dropdown-body-widget")) {
+          child.classList.remove("dropdown-body-widget");
+          child.style.removeProperty("--dropdown-depth");
+        }
+      }
     }
   },
 );
@@ -823,7 +857,7 @@ const dropdownInteractionPlugin = ViewPlugin.fromClass(
       const lineIdx = this.view.state.doc.lineAt(lineBlock.from).number - 1;
       const block = findDropdownAtLine(fieldState.blocks, lineIdx);
       if (!block) return undefined;
-      const resolved = resolveBlocks(this.view.state.doc, fieldState.blocks);
+      const resolved = fieldState.resolved;
       const item = resolved.find((entry) => entry.block.openLine === block.openLine);
       if (!item) return undefined;
 
@@ -878,17 +912,21 @@ function clampPosOutOfHiddenMarkers(
   return pos;
 }
 
-// Clamps selections out of hidden opener/closer markers (including collapsed closeTo) and blocks partial marker deletions.
+// Clamps selections out of hidden opener/closer markers (including collapsed closeTo) and blocks interactive partial marker edits.
 const protectHiddenMarkers = EditorState.transactionFilter.of((tr: Transaction) => {
   if (!isLivePreviewActive(tr.startState)) return tr;
   const fieldState = tr.startState.field(dropdownStateField, false);
   if (!fieldState || fieldState.blocks.length === 0) return tr;
 
   const doc = tr.startState.doc;
-  const resolved = resolveBlocks(doc, fieldState.blocks);
+  const resolved = fieldState.resolved;
 
   if (tr.docChanged) {
     if (tr.annotation(internalDropdownEdit) || tr.isUserEvent("undo") || tr.isUserEvent("redo")) return tr;
+    // Never reject remote sync, programmatic writes, or other plugins' document updates.
+    const isInteractiveEdit = tr.isUserEvent("input") || tr.isUserEvent("delete");
+    if (!isInteractiveEdit) return tr;
+    const isDelete = tr.isUserEvent("delete");
     let corruptsMarker = false;
     tr.changes.iterChangedRanges((fromA, toA) => {
       if (corruptsMarker) return;
@@ -898,7 +936,9 @@ const protectHiddenMarkers = EditorState.transactionFilter.of((tr: Transaction) 
         const hitsOpenMarker = toA > item.titleEnd && fromA < item.openTo;
         const hitsCloseMarker = toA > item.closeFrom && fromA < item.closeTo;
         const hitsCollapsedBody = !fieldState.expanded.has(item.titleEnd) && toA > item.titleEnd && fromA < item.closeTo;
-        if (hitsOpenMarker || hitsCloseMarker || hitsCollapsedBody) {
+        const hitsOpenBoundaryNewline = isDelete && fieldState.expanded.has(item.titleEnd) && toA > item.openTo && fromA < Math.min(doc.length, item.openTo + 1);
+        const hitsCloseBoundaryNewline = isDelete && fieldState.expanded.has(item.titleEnd) && item.closeFrom > 0 && toA > item.closeFrom - 1 && fromA < item.closeFrom;
+        if (hitsOpenMarker || hitsCloseMarker || hitsCollapsedBody || hitsOpenBoundaryNewline || hitsCloseBoundaryNewline) {
           corruptsMarker = true;
           return;
         }
@@ -927,7 +967,7 @@ function getResolvedBlocks(state: EditorState): { resolved: ResolvedBlock[]; exp
   if (!isLivePreviewActive(state)) return undefined;
   const fieldState = state.field(dropdownStateField, false);
   if (!fieldState || fieldState.blocks.length === 0) return undefined;
-  return { resolved: resolveBlocks(state.doc, fieldState.blocks), expanded: fieldState.expanded };
+  return { resolved: fieldState.resolved, expanded: fieldState.expanded };
 }
 
 function handleEnterKey(view: EditorView): boolean {
@@ -1175,8 +1215,10 @@ function createDropdownExtension(): Extension {
         { key: "ArrowDown", run: handleArrowDown },
         { key: "ArrowUp", run: handleArrowUp },
         { key: "End", run: (view) => handleLineEnd(view, false), shift: (view) => handleLineEnd(view, true) },
-        { key: "Mod-ArrowRight", run: (view) => handleLineEnd(view, false), shift: (view) => handleLineEnd(view, true) },
-        { key: "Ctrl-e", run: (view) => handleLineEnd(view, false) },
+        { mac: "Cmd-ArrowRight", run: (view) => handleLineEnd(view, false) },
+        { mac: "Shift-Cmd-ArrowRight", run: (view) => handleLineEnd(view, true) },
+        { mac: "Ctrl-e", run: (view) => handleLineEnd(view, false) },
+        { mac: "Shift-Ctrl-e", run: (view) => handleLineEnd(view, true) },
       ]),
     ),
   ];
@@ -1265,7 +1307,7 @@ function applyLineEdit(editor: Editor, edit: LineRangeEdit | undefined): void {
 function toggleDropdownAtCursor(editor: Editor): boolean {
   const cm = (editor as EditorWithCm).cm;
   if (!cm || !isLivePreviewActive(cm.state)) return false;
-  const blocks = findDropdowns(cm.state.doc.toString().split("\n"));
+  const blocks = findDropdowns(readDocLines(cm.state.doc));
   const block = findDropdownAtLine(blocks, editor.getCursor().line);
   if (!block) return false;
   const openLine = cm.state.doc.line(block.openLine + 1);
@@ -1282,7 +1324,7 @@ function setAllDropdowns(editor: Editor, open: boolean): void {
     return;
   }
   const fieldState = cm.state.field(dropdownStateField, false);
-  const topBlocks = fieldState ? resolveBlocks(cm.state.doc, fieldState.blocks).filter((item) => item.block.depth === 0) : [];
+  const topBlocks = fieldState ? fieldState.resolved.filter((item) => item.block.depth === 0) : [];
   const clamped = clampSelectionOutOfCollapsed(cm.state.selection, topBlocks);
   const effects: StateEffect<unknown>[] = [setAllDropdownsEffect.of(false), setEditingTitleEffect.of(undefined)];
   cm.dispatch({ effects, selection: clamped.selection });
@@ -1421,6 +1463,24 @@ export default class DropdownBlocksPlugin extends Plugin {
         const edit = buildWrapSelectionEdit(lines, fromLine, toLine);
         if (!edit) return false;
         if (!checking) applyLineEdit(editor, edit);
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: "edit-dropdown-title",
+      name: "Edit dropdown title",
+      editorCheckCallback: (checking, editor) => {
+        const cm = (editor as EditorWithCm).cm;
+        if (!cm || !isLivePreviewActive(cm.state)) return false;
+        const blocks = findDropdowns(readDocLines(cm.state.doc));
+        const block = findDropdownAtLine(blocks, editor.getCursor().line);
+        if (!block) return false;
+        if (!checking) {
+          const openLine = cm.state.doc.line(block.openLine + 1);
+          const markerStart = openLine.from + block.titleEndCol;
+          enterTitleEdit(cm, markerStart, markerStart);
+        }
         return true;
       },
     });

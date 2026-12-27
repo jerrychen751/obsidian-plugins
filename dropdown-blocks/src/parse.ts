@@ -35,6 +35,23 @@ function stripCr(line: string): string {
   return line.endsWith("\r") ? line.slice(0, -1) : line;
 }
 
+function measureIndentWidth(whitespace: string): number {
+  let width = 0;
+  for (const ch of whitespace) {
+    width += ch === "\t" ? 4 - (width % 4) : 1;
+  }
+  return width;
+}
+
+function findFrontmatterEnd(lines: string[]): number {
+  if (lines.length < 2) return -1;
+  if (!/^---[ \t]*$/.test(stripCr(lines[0] ?? ""))) return -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^(?:---|\.\.\.)[ \t]*$/.test(stripCr(lines[i] ?? ""))) return i;
+  }
+  return -1;
+}
+
 function matchOpenMarker(line: string): number | undefined {
   const clean = line.replace(/[ \t\r]+$/, "");
   if (!clean.endsWith(OPEN_MARKER)) return undefined;
@@ -65,12 +82,10 @@ function updateFenceState(line: string, activeFence: ActiveFence | undefined): {
       return updateFenceState(line, undefined);
     }
     if (quoteDepth === activeFence.quoteDepth) {
-      const lead = /^([ ]*)/.exec(rest)?.[1] ?? "";
-      const hasLeadingTab = rest.startsWith("\t");
+      const lead = /^([ \t]*)/.exec(rest)?.[1] ?? "";
       const tail = rest.slice(lead.length).replace(/[ \t]+$/, "");
       const isCloser =
-        !hasLeadingTab &&
-        lead.length <= activeFence.indent + 3 &&
+        measureIndentWidth(lead) <= activeFence.indent + 3 &&
         tail.length >= activeFence.length &&
         tail.split("").every((ch) => ch === activeFence.char);
       if (isCloser) return { activeFence: undefined, isInside: true };
@@ -78,13 +93,13 @@ function updateFenceState(line: string, activeFence: ActiveFence | undefined): {
     return { activeFence, isInside: true };
   }
 
-  const openMatch = /^([ ]*)(`{3,}|~{3,})(.*)$/.exec(rest);
+  const openMatch = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(rest);
   if (openMatch && openMatch[2]) {
     const marker = openMatch[2];
     const info = openMatch[3] ?? "";
     if (!(marker[0] === "`" && info.includes("`"))) {
       return {
-        activeFence: { char: marker[0]!, length: marker.length, quoteDepth, indent: openMatch[1]?.length ?? 0 },
+        activeFence: { char: marker[0]!, length: marker.length, quoteDepth, indent: measureIndentWidth(openMatch[1] ?? "") },
         isInside: true,
       };
     }
@@ -92,31 +107,35 @@ function updateFenceState(line: string, activeFence: ActiveFence | undefined): {
   return { activeFence: undefined, isInside: false };
 }
 
-function getFenceBoundaryState(lines: string[], targetLine: number): { openBefore: boolean; openAfter: boolean; isInside: boolean } {
+function getFenceBoundaryState(lines: string[], targetLine: number): { openBefore: boolean; openAfter: boolean; isInside: boolean; inFrontmatter: boolean } {
+  const fmEnd = findFrontmatterEnd(lines);
+  if (targetLine <= fmEnd) return { openBefore: false, openAfter: false, isInside: false, inFrontmatter: true };
   let activeFence: ActiveFence | undefined;
   const limit = Math.min(targetLine, lines.length - 1);
-  for (let i = 0; i <= limit; i++) {
+  for (let i = fmEnd + 1; i <= limit; i++) {
     const openBefore = activeFence !== undefined;
     const step = updateFenceState(lines[i] ?? "", activeFence);
     activeFence = step.activeFence;
-    if (i === targetLine) return { openBefore, openAfter: activeFence !== undefined, isInside: step.isInside };
+    if (i === targetLine) return { openBefore, openAfter: activeFence !== undefined, isInside: step.isInside, inFrontmatter: false };
   }
-  return { openBefore: false, openAfter: false, isInside: false };
+  return { openBefore: false, openAfter: false, isInside: false, inFrontmatter: false };
 }
 
 export function isLineInsideCodeFence(lines: string[], targetLine: number): boolean {
-  return getFenceBoundaryState(lines, targetLine).isInside;
+  const state = getFenceBoundaryState(lines, targetLine);
+  return state.isInside || state.inFrontmatter;
 }
 
-// Finds every paired dropdown block in document order by openLine, skipping fenced code blocks and unmatched markers.
+// Finds every paired dropdown block in document order by openLine, skipping frontmatter, fenced code blocks, and unmatched markers.
 export function findDropdowns(lines: string[]): DropdownBlock[] {
   const maxNestingDepth = 16;
   const blocks: DropdownBlock[] = [];
   const stack: Array<{ openLine: number; titleEndCol: number }> = [];
   let overflowDepth = 0;
   let activeFence: ActiveFence | undefined;
+  const startLine = findFrontmatterEnd(lines) + 1;
 
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = startLine; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const step = updateFenceState(line, activeFence);
     activeFence = step.activeFence;
@@ -159,6 +178,24 @@ export function findDropdownAtLine(blocks: DropdownBlock[], line: number): Dropd
   return innermost;
 }
 
+function hasBalancedMarkersInRange(lines: string[], fromLine: number, toLine: number): boolean {
+  let activeFence: ActiveFence | undefined;
+  let balance = 0;
+  for (let i = fromLine; i <= toLine; i++) {
+    const line = lines[i] ?? "";
+    const step = updateFenceState(line, activeFence);
+    activeFence = step.activeFence;
+    if (step.isInside) continue;
+    if (line.trim() === CLOSE_MARKER) {
+      if (balance === 0) return false;
+      balance--;
+      continue;
+    }
+    if (matchOpenMarker(line) !== undefined) balance++;
+  }
+  return balance === 0;
+}
+
 export function buildWrapSelectionEdit(lines: string[], fromLine: number, toLine: number): LineRangeEdit | undefined {
   if (lines.length === 0) return undefined;
   const start = Math.max(0, Math.min(fromLine, toLine));
@@ -190,13 +227,16 @@ export function buildWrapSelectionEdit(lines: string[], fromLine: number, toLine
     }
   }
 
-  // Refuse wrapping if the opening title or the closing boundary would land inside an unclosed fenced code block.
-  if (getFenceBoundaryState(lines, firstContent).isInside || getFenceBoundaryState(lines, lastContent).openAfter) return undefined;
+  const firstBoundary = getFenceBoundaryState(lines, firstContent);
+  const lastBoundary = getFenceBoundaryState(lines, lastContent);
+  // Refuse wrapping inside frontmatter or across partial/unclosed fenced code blocks.
+  if (firstBoundary.inFrontmatter || lastBoundary.inFrontmatter || firstBoundary.openBefore || lastBoundary.openAfter) return undefined;
   const firstLine = stripCr(lines[firstContent] ?? "");
   if (firstLine.trim() === CLOSE_MARKER) return undefined;
+  if (!hasBalancedMarkersInRange(lines, firstContent, lastContent)) return undefined;
 
-  // Nest an existing balanced dropdown under a fresh outer title line instead of attaching a second opener.
-  if (matchOpenMarker(firstLine) !== undefined) {
+  // Nest an existing balanced dropdown or a complete fenced code block under a fresh outer title line.
+  if (matchOpenMarker(firstLine) !== undefined || firstBoundary.isInside) {
     return {
       fromLine: firstContent,
       toLine: lastContent,

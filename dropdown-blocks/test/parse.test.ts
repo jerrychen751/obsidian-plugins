@@ -171,3 +171,29 @@ test("inserts an empty dropdown on a blank line or below a populated line", () =
   assert.deepEqual(applyEdit(["before", "after"], belowText), ["before", "%%dropdown%%", "", "%%/dropdown%%", "after"]);
   assert.equal(belowText.cursorLine, 1);
 });
+
+test("skips YAML frontmatter, handles tab-indented fences, wraps complete code blocks, and rejects unmatched markers", () => {
+  const withFrontmatter = [
+    "---",
+    "title: Fake%%dropdown%%",
+    "note: %%/dropdown%%",
+    "---",
+    "Real%%dropdown%%",
+    "\t```python",
+    "\t# Fake%%dropdown%%",
+    "\t# %%/dropdown%%",
+    "\t```",
+    "%%/dropdown%%",
+  ];
+  assert.deepEqual(findDropdowns(withFrontmatter), [{ openLine: 4, closeLine: 9, titleEndCol: 4, depth: 0 }]);
+  assert.equal(buildTurnLineEdit(withFrontmatter, 1), undefined);
+  assert.equal(buildWrapSelectionEdit(withFrontmatter, 1, 2), undefined);
+
+  const codeOnly = ["```python", "print(1)", "```"];
+  const wrappedCode = buildWrapSelectionEdit(codeOnly, 0, 2);
+  assert(wrappedCode !== undefined);
+  assert.deepEqual(applyEdit(codeOnly, wrappedCode), ["%%dropdown%%", "```python", "print(1)", "```", "%%/dropdown%%"]);
+
+  const unmatchedOpener = ["Intro", "Unclosed%%dropdown%%", "Tail"];
+  assert.equal(buildWrapSelectionEdit(unmatchedOpener, 0, 2), undefined);
+});

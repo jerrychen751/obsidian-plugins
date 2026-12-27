@@ -1,9 +1,10 @@
 {
   "id": "dropdown-blocks",
   "name": "Dropdown Blocks",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "1.0.0",
-  "description": "Colorless, collapsible dropdown sections in Live Preview that edit as normal Markdown with no quote prefixes, with right-click menu actions to insert, wrap, toggle, and unwrap.",
-  "author": "Jerry",
+  "description": "Colorless, collapsible dropdown sections in Live Preview (shown expanded with markers hidden in Reading View) that edit as normal Markdown with no quote prefixes.",
+  "author": "Jerry Chen",
+  "authorUrl": "https://github.com/jerrychen751",
   "isDesktopOnly": false
 }
