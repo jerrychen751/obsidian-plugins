@@ -4,13 +4,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Extension } from "@codemirror/state";
 import type { CodeIntelService, Note } from "../src/code-intel/service.ts";
 import type { createCodeIntelExtension } from "../src/intel.ts";
 import type { RunRecord, Settings } from "../src/main.ts";
 import type { TerminalView } from "../src/terminal.ts";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const requireInstalled = createRequire(import.meta.url);
 // Loaded before there is a document, which CodeMirror would take for a browser.
 requireInstalled("@codemirror/view");
@@ -48,7 +49,13 @@ class PluginBase {
   extensions: Extension[] = [];
   settingTab: { hide(): void } | undefined;
   createTerminal: ((leaf: object) => TerminalView) | undefined;
+  localStorage = new Map<string, unknown>();
   app = {
+    loadLocalStorage: (key: string): unknown => this.localStorage.get(key) ?? null,
+    saveLocalStorage: (key: string, value: unknown): void => {
+      if (value === null || value === undefined) this.localStorage.delete(key);
+      else this.localStorage.set(key, value);
+    },
     workspace: { layoutReady: true, on: (name: string, handler: EventHandler) => this.handlers.set(name, handler), onLayoutReady: (run: () => void) => run(), iterateAllLeaves() {}, getActiveViewOfType: () => null },
     vault: { on: (name: string, handler: EventHandler) => this.handlers.set(name, handler), adapter: new FileSystemAdapter(), getFileByPath: (path: string) => ({ path }), cachedRead: async () => this.noteText },
     metadataCache: { on: (name: string, handler: EventHandler) => this.handlers.set(name, handler), getFileCache: (_: unknown): unknown => null },
@@ -80,6 +87,11 @@ export type BuiltPlugin = PluginBase & {
   settings: Settings;
   codeIntel: ReturnType<typeof createCodeIntelExtension>;
   codeIntelService: CodeIntelService | undefined;
+  isRunApproved(): boolean;
+  hasApprovedServerPaths(): boolean;
+  approveRunOnThisDevice(): void;
+  approveCurrentConfigOnThisDevice(): void;
+  revokeRunPermission(): void;
   createNote(file: unknown, text: string): Promise<Note>;
   resolvePython(file: unknown, vaultPath: string): string;
   showProblem(message: string): void;
@@ -101,7 +113,7 @@ export function createBuiltPlugin(isMac: boolean, requireFromNode: (name: string
     rmSync(folder, { recursive: true });
   }
   const known: Record<string, unknown> = {
-    Platform: { isDesktopApp: isMac, isMacOS: isMac, isMobile: !isMac },
+    Platform: { isDesktopApp: isMac, isMacOS: isMac, isLinux: false, isWin: false, isMobile: !isMac },
     Plugin: PluginBase,
     FileSystemAdapter,
     Notice,

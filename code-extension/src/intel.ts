@@ -12,19 +12,25 @@ import { loadShellPath } from "./runner";
 
 const showFindingsEffect = StateEffect.define<Finding[]>();
 
-// Creates the service that starts the language servers. Only for a Mac: it loads Node modules, which a phone does not have.
-export function startCodeIntelService(plugin: CodeExtension, onFindingsChanged: (noteId: string) => void): CodeIntelService {
+// Creates the service that starts the language servers. Desktop only: it loads Node modules, which mobile does not have.
+export function startCodeIntelService(
+  plugin: CodeExtension,
+  onFindingsChanged: (noteId: string) => void,
+  configuredPaths: { clangd: string; basedpyright: string; tsserver: string },
+): CodeIntelService {
   const { settings } = plugin;
+  const idleMinutes = Math.min(240, Math.max(0.001, Number.isFinite(settings.serverIdleMinutes) ? settings.serverIdleMinutes : 5));
   return createCodeIntelService({
     spawn: (require("child_process") as typeof import("child_process")).spawn,
     findServer: async (kind) => locateServer(kind, {
-      configuredPaths: { clangd: settings.clangdPath, basedpyright: settings.basedpyrightPath, tsserver: settings.tsserverPath },
+      configuredPaths,
       env: { ...process.env, PATH: await loadShellPath() },
       homeFolder: (require("os") as typeof import("os")).homedir(),
+      platform: process.platform,
       tsserverPaths: [],
       statSync: (require("fs") as typeof import("fs")).statSync,
     }),
-    idleMilliseconds: settings.serverIdleMinutes * 60_000,
+    idleMilliseconds: idleMinutes * 60_000,
     isPythonJoined: settings.joinPythonBlocks,
     log: (level, message) => {
       console[level === "error" ? "error" : "debug"](`Code Extension: ${message}`);
@@ -155,16 +161,17 @@ export function createCodeIntelExtension({ getService, createNote }: CodeIntelHo
     const line = doc.lineAt(pos);
     // The character under the mouse is the one before or after the position. clangd says nothing about the place behind a name.
     const from = Math.max(line.from, side < 0 ? pos - 1 : pos);
+    const hover = await found.service.readHover(found.note, { line: line.number - 1, character: from - line.from });
+    if (view.state.doc !== doc) return null;
     const findings: Finding[] = [];
     view.state.field(findingsField).between(from, from + 1, (start, end, { spec }) => {
       if (start <= from && end > from) findings.push(spec.finding as Finding);
     });
-    const hover = await found.service.readHover(found.note, { line: line.number - 1, character: from - line.from });
-    if (view.state.doc !== doc || (!hover && findings.length === 0)) return null;
+    if (!hover && findings.length === 0) return null;
 
     const dom = createDiv({ cls: "code-extension-hover" });
     // Leaves a margin on both sides in a narrow pane.
-    dom.style.maxWidth = `min(48em, ${view.scrollDOM.clientWidth - 16}px)`;
+    dom.style.maxWidth = `min(48em, ${Math.max(120, view.scrollDOM.clientWidth - 16)}px)`;
     for (const { severity, message } of findings) dom.createDiv({ cls: `code-extension-hover-message is-${severity}`, text: message });
     if (hover) await renderHover(dom.createDiv({ cls: "code-extension-hover-body" }), hover.markdown);
     const range = hover?.range ?? findings[0]?.range;

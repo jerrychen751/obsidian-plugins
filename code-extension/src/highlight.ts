@@ -1,6 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import { RangeSetBuilder, StateEffect, type EditorState, type Line } from "@codemirror/state";
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
+import { loadPrism } from "obsidian";
 import { createHighlighterCore, type HighlighterCore, type LanguageRegistration, type ThemedToken, type ThemeRegistration } from "shiki/core";
 import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 import bash from "@shikijs/langs/shellscript";
@@ -38,10 +39,15 @@ import yaml from "@shikijs/langs/yaml";
 import oneDarkPro from "./OneDark-Pro.json";
 import winterIsComingLight from "./winter-is-coming-light.json";
 
-const LANGUAGES: LanguageRegistration[] = [
+const LANGUAGE_BUNDLES: LanguageRegistration[][] = [
   bash, c, cpp, csharp, css, diff, docker, go, html, ini, java, javascript, json, jsonc, jsx, kotlin, latex, lua, make,
   markdown, powershell, python, rust, scss, sql, swift, toml, tsx, typescript, xml, yaml,
-].flat();
+];
+
+const LANGUAGES: LanguageRegistration[] = LANGUAGE_BUNDLES.flat();
+const GRAMMAR_REGISTRATION = new Map<string, LanguageRegistration[]>(
+  LANGUAGE_BUNDLES.flatMap((bundle) => bundle.map((lang): [string, LanguageRegistration[]] => [lang.name, bundle])),
+);
 
 // Fence name -> grammar name. Starts with the names and aliases the grammars declare, then adds
 // fence names people write that no grammar declares.
@@ -59,24 +65,90 @@ export function findRunGrammar(language: string): string | undefined {
 
 const LIGHT_FOREGROUND = (winterIsComingLight.tokenColors[0]?.settings.foreground ?? "#002339").toLowerCase();
 const DARK_FOREGROUND = oneDarkPro.colors["editor.foreground"].toLowerCase();
+const MAX_HIGHLIGHT_CHARS = 100_000;
 
 let loading: Promise<HighlighterCore> | undefined;
 // Set once loading finishes, so the editor, which must answer synchronously, can skip the promise.
 let highlighter: HighlighterCore | undefined;
+const loadedGrammars = new Set<string>();
+const loadingGrammars = new Map<string, Promise<void>>();
+const tokenCache = new Map<string, ThemedToken[][]>();
+const markByStyle = new Map<string, Decoration>();
+let highlighterGeneration = 0;
 
 // The first call builds the highlighter; later calls return the same promise.
 function loadHighlighter(): Promise<HighlighterCore> {
-  loading ??= createHighlighterCore({
-    // A JSON import types "type" as a plain string, which the theme type rejects, hence the double cast.
-    themes: [winterIsComingLight as unknown as ThemeRegistration, oneDarkPro as unknown as ThemeRegistration],
-    langs: LANGUAGES,
-    // Oniguruma is the regex engine VS Code runs these grammars on, so tokens split the same way.
-    engine: createOnigurumaEngine(import("shiki/wasm")),
-  }).then((core) => (highlighter = core));
+  if (!loading) {
+    const gen = highlighterGeneration;
+    loading = createHighlighterCore({
+      // A JSON import types "type" as a plain string, which the theme type rejects, hence the double cast.
+      themes: [winterIsComingLight as unknown as ThemeRegistration, oneDarkPro as unknown as ThemeRegistration],
+      langs: [],
+      // Oniguruma is the regex engine VS Code runs these grammars on, so tokens split the same way.
+      engine: createOnigurumaEngine(import("shiki/wasm")),
+    }).then((core) => {
+      if (gen !== highlighterGeneration) {
+        core.dispose();
+        throw new Error("Highlighter disposed during initialization.");
+      }
+      highlighter = core;
+      return core;
+    }).catch((error) => {
+      if (gen === highlighterGeneration) loading = undefined;
+      throw error;
+    });
+  }
   return loading;
 }
 
-const tokenCache = new Map<string, ThemedToken[][]>();
+function collectEmbeddedGrammars(bundle: LanguageRegistration[], seen = new Set<string>()): LanguageRegistration[] {
+  const result: LanguageRegistration[] = [];
+  const visit = (regs: LanguageRegistration[]) => {
+    for (const reg of regs) {
+      if (seen.has(reg.name)) continue;
+      seen.add(reg.name);
+      for (const embedded of reg.embeddedLangs ?? []) {
+        const embeddedBundle = GRAMMAR_REGISTRATION.get(embedded);
+        if (embeddedBundle) visit(embeddedBundle);
+      }
+      result.push(reg);
+    }
+  };
+  visit(bundle);
+  return result;
+}
+
+async function ensureGrammarLoaded(core: HighlighterCore, grammar: string): Promise<boolean> {
+  if (loadedGrammars.has(grammar)) return true;
+  const bundle = GRAMMAR_REGISTRATION.get(grammar);
+  if (!bundle) return false;
+  let pending = loadingGrammars.get(grammar);
+  if (!pending) {
+    const gen = highlighterGeneration;
+    const toLoad = collectEmbeddedGrammars(bundle).filter((reg) => !loadedGrammars.has(reg.name));
+    pending = (toLoad.length > 0 ? core.loadLanguage(...toLoad) : Promise.resolve()).then(() => {
+      if (gen !== highlighterGeneration) return;
+      for (const reg of toLoad) loadedGrammars.add(reg.name);
+      loadedGrammars.add(grammar);
+    }).finally(() => {
+      if (gen === highlighterGeneration) loadingGrammars.delete(grammar);
+    });
+    loadingGrammars.set(grammar, pending);
+  }
+  await pending;
+  return loadedGrammars.has(grammar);
+}
+
+export function disposeHighlighter(): void {
+  highlighterGeneration++;
+  highlighter?.dispose();
+  highlighter = undefined;
+  loading = undefined;
+  loadedGrammars.clear();
+  loadingGrammars.clear();
+  tokenCache.clear();
+  markByStyle.clear();
+}
 
 function tokenize(core: HighlighterCore, grammar: string, code: string): ThemedToken[][] {
   const key = grammar + "\n" + code;
@@ -98,7 +170,8 @@ function buildTokenStyle(token: ThemedToken): string {
   const htmlStyle = token.htmlStyle;
   const light = (htmlStyle?.["--shiki-light"] ?? LIGHT_FOREGROUND).toLowerCase();
   const dark = (htmlStyle?.["--shiki-dark"] ?? DARK_FOREGROUND).toLowerCase();
-  let css = `color:light-dark(${light},${dark})`;
+  // Custom properties avoid CSS light-dark(), which fails on iOS < 17.5 and older Electron installers.
+  let css = `--ce-l:${light};--ce-d:${dark}`;
   // Winter is Coming Light marks keywords, functions and variables italic; light mode omits italics to match the personal site.
   if (htmlStyle?.["--shiki-dark-font-style"] === "italic") css += ";font-style:var(--ce-dark-italic)";
   const isLightBold = htmlStyle?.["--shiki-light-font-weight"] === "bold";
@@ -118,26 +191,35 @@ function buildTokenStyle(token: ThemedToken): string {
 }
 
 // Fills an element with a block of code in the colors of its language.
-export async function renderCode(el: HTMLElement, grammar: string, text: string): Promise<void> {
-  const core = await loadHighlighter();
-  const fragment = document.createDocumentFragment();
-  let lines = tokenize(core, grammar, text);
-  // The text of a rendered block ends in a newline, which would otherwise show as an empty numbered line.
-  // slice copies, because the array belongs to the token cache.
-  if (lines.length > 1 && lines[lines.length - 1]?.every((token) => token.content === "")) lines = lines.slice(0, -1);
-  lines.forEach((line, index) => {
-    // One element per line, so the style sheet can number lines and a wrapped line keeps one number.
-    const row = fragment.appendChild(document.createElement("span"));
-    row.className = "code-extension-line";
-    for (const token of line) {
-      const span = document.createElement("span");
-      span.style.cssText = buildTokenStyle(token);
-      span.textContent = token.content;
-      row.append(span);
-    }
-    if (index < lines.length - 1) row.append("\n");
-  });
-  el.replaceChildren(fragment);
+export async function renderCode(el: HTMLElement, grammar: string, text: string): Promise<boolean> {
+  if (text.length > MAX_HIGHLIGHT_CHARS) return false;
+  try {
+    const core = await loadHighlighter();
+    if (!(await ensureGrammarLoaded(core, grammar))) return false;
+    const fragment = document.createDocumentFragment();
+    let lines = tokenize(core, grammar, text);
+    // The text of a rendered block ends in a newline, which would otherwise show as an empty numbered line.
+    // slice copies, because the array belongs to the token cache.
+    if (lines.length > 1 && lines[lines.length - 1]?.every((token) => token.content === "")) lines = lines.slice(0, -1);
+    lines.forEach((line, index) => {
+      // One element per line, so the style sheet can number lines and a wrapped line keeps one number.
+      const row = fragment.appendChild(document.createElement("span"));
+      row.className = "code-extension-line";
+      for (const token of line) {
+        const span = document.createElement("span");
+        span.className = "code-extension-token";
+        span.style.cssText = buildTokenStyle(token);
+        span.textContent = token.content;
+        row.append(span);
+      }
+      if (index < lines.length - 1) row.append("\n");
+    });
+    el.replaceChildren(fragment);
+    return true;
+  } catch (error) {
+    console.error("Code Extension: highlighting failed:", error);
+    return false;
+  }
 }
 
 // Reading view. Obsidian calls this for every rendered section of a note.
@@ -146,16 +228,25 @@ export function highlightRenderedCode(el: HTMLElement): void {
     const fence = [...code.classList].find((name) => name.startsWith("language-"))?.slice("language-".length).toLowerCase();
     const grammar = fence && GRAMMAR_BY_FENCE.get(fence);
     if (!grammar) continue;
-    // Obsidian's Prism pass skips code elements that carry this class, which leaves the block to us.
+    const text = code.textContent ?? "";
+    if (text.length > MAX_HIGHLIGHT_CHARS) continue;
+    // Mark is-loaded synchronously so Obsidian's Prism post-processor does not race and overwrite Shiki's DOM.
     code.classList.add("is-loaded");
-    void renderCode(code, grammar, code.textContent ?? "");
+    void renderCode(code, grammar, text).then((rendered) => {
+      if (rendered) return;
+      code.classList.remove("is-loaded");
+      if (typeof loadPrism !== "function") return;
+      void loadPrism().then((prism: { highlightElement?: (target: HTMLElement) => void } | null | undefined) => {
+        prism?.highlightElement?.(code);
+        code.classList.add("is-loaded");
+      }).catch(() => undefined);
+    });
   }
 }
 
 // Editor (live preview and source mode).
 
 const refreshEffect = StateEffect.define<null>();
-const markByStyle = new Map<string, Decoration>();
 
 type LineKind = "begin" | "end" | "code" | null;
 
@@ -199,15 +290,32 @@ function findOpenBlockAbove(state: EditorState, lineNumber: number): OpenBlock |
   return null;
 }
 
-function addBlockMarks(builder: RangeSetBuilder<Decoration>, core: HighlighterCore, state: EditorState, block: OpenBlock, lastLine: number, visibleFrom: number, markedThrough: number): void {
+function addBlockMarks(
+  builder: RangeSetBuilder<Decoration>,
+  core: HighlighterCore,
+  state: EditorState,
+  block: OpenBlock,
+  lastLine: number,
+  visibleFrom: number,
+  markedThrough: number,
+  missingGrammars: Set<string>,
+): void {
   if (!block.grammar || lastLine < block.firstLine) return;
+  if (!loadedGrammars.has(block.grammar)) {
+    missingGrammars.add(block.grammar);
+    return;
+  }
   const lines: Line[] = [];
   const offsets: number[] = [];
+  let charCount = 0;
   for (let n = block.firstLine; n <= lastLine; n++) {
     const line = state.doc.line(n);
     const lead = /^[\s>]*/.exec(line.text)?.[0].length ?? 0;
+    const off = Math.min(lead, block.prefix);
+    charCount += line.text.length - off + 1;
+    if (charCount > MAX_HIGHLIGHT_CHARS) return;
     lines.push(line);
-    offsets.push(Math.min(lead, block.prefix));
+    offsets.push(off);
   }
   const code = lines.map((line, i) => line.text.slice(offsets[i])).join("\n");
   tokenize(core, block.grammar, code).forEach((tokens, i) => {
@@ -230,11 +338,12 @@ function addBlockMarks(builder: RangeSetBuilder<Decoration>, core: HighlighterCo
   });
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+function buildDecorations(view: EditorView, onNeedGrammars: (grammars: Set<string>) => void): DecorationSet {
   const core = highlighter;
   if (!core) return Decoration.none;
   const { state } = view;
   const builder = new RangeSetBuilder<Decoration>();
+  const missingGrammars = new Set<string>();
   // CodeMirror splits a very long line into several visible ranges, and marking that line once per range would add marks out of order.
   let markedThrough = 0;
   for (const { from, to } of view.visibleRanges) {
@@ -249,14 +358,15 @@ function buildDecorations(view: EditorView): DecorationSet {
       const kind = getLineKind(state, line);
       if (kind === "begin") open = readOpeningFence(line);
       else if (kind === "end" && open) {
-        addBlockMarks(builder, core, state, open, n - 1, from, markedThrough);
+        addBlockMarks(builder, core, state, open, n - 1, from, markedThrough, missingGrammars);
         open = null;
       }
     }
     // A block that runs past the viewport is tokenized up to the last visible line.
-    if (open) addBlockMarks(builder, core, state, open, last.number, from, markedThrough);
+    if (open) addBlockMarks(builder, core, state, open, last.number, from, markedThrough, missingGrammars);
     markedThrough = last.number;
   }
+  if (missingGrammars.size > 0) onNeedGrammars(missingGrammars);
   return builder.finish();
 }
 
@@ -265,19 +375,29 @@ export const editorHighlighter = ViewPlugin.fromClass(
     decorations: DecorationSet;
     isDestroyed = false;
 
-    constructor(view: EditorView) {
-      this.decorations = buildDecorations(view);
+    constructor(private view: EditorView) {
+      this.decorations = buildDecorations(view, (grammars) => this.loadMissing(grammars));
       if (!highlighter) {
         void loadHighlighter().then(() => {
           if (!this.isDestroyed) view.dispatch({ effects: refreshEffect.of(null) });
-        });
+        }).catch(() => undefined);
+      }
+    }
+
+    loadMissing(grammars: Set<string>): void {
+      const core = highlighter;
+      if (!core) return;
+      for (const grammar of grammars) {
+        void ensureGrammarLoaded(core, grammar).then((loaded) => {
+          if (loaded && !this.isDestroyed) this.view.dispatch({ effects: refreshEffect.of(null) });
+        }).catch(() => undefined);
       }
     }
 
     update(update: ViewUpdate): void {
       const isRefresh = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshEffect)));
       if (update.docChanged || update.viewportChanged || isRefresh || syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = buildDecorations(update.view);
+        this.decorations = buildDecorations(update.view, (grammars) => this.loadMissing(grammars));
       }
     }
 

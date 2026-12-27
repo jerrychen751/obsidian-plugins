@@ -6,7 +6,9 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { buildOutputEdit, findBlock } from "../src/fence.ts";
 import type { RunRecord, Settings } from "../src/main.ts";
+import { substituteCommand } from "../src/command.ts";
 import { type BuiltPlugin, createBuiltPlugin, openedDialogs, shownNotices } from "./built-plugin.ts";
 
 const requireInstalled = createRequire(import.meta.url);
@@ -89,7 +91,8 @@ async function openVault(t: TestContext, savedSettings: object | null = null) {
   });
   plugin = createBuiltPlugin(true, requireInstalled);
   plugin.app.vault.adapter.basePath = vault;
-  process.env.ZDOTDIR = vault;
+  setVariable(t, "ZDOTDIR", vault);
+  if (process.platform === "darwin") setVariable(t, "SHELL", "/bin/zsh");
   const writeStartupFile = (text: string) => writeFileSync(`${vault}/.zshrc`, text);
   writeStartupFile("PATH=/usr/bin:/bin");
   plugin.loadData = async () => savedSettings;
@@ -103,10 +106,12 @@ test("names the interpreter of a note by its name or by an absolute path", async
   const resolve = (python: unknown, pythonPath = "", file: { path: string; parent: unknown } = note): string => {
     plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { python } });
     plugin.settings.pythonPath = pythonPath;
+    plugin.approveCurrentConfigOnThisDevice();
     return plugin.resolvePython(file, "/vault");
   };
   assert.equal(resolve("python3.12"), "python3.12");
   assert.equal(resolve("../env/bin/python"), "/vault/env/bin/python");
+  assert.equal(resolve("../../outside/bin/python"), "python3", "relative frontmatter paths cannot escape the vault");
   assert.equal(resolve("env/bin/python", "", rootNote), "/vault/env/bin/python");
   assert.equal(resolve("/opt/python"), "/opt/python");
   assert.equal(resolve(" ~/env/bin/python "), `${homedir()}/env/bin/python`);
@@ -123,7 +128,7 @@ test("lets the checks use files of the vault only after running code was allowed
   assert.deepEqual(await plugin.createNote(note, PYTHON), { id: "course/note.md", text: PYTHON, folder: undefined, pythonPath: `${vault}/programs/python3` });
   Object.assign(plugin.settings, { hasSeenRunWarning: true });
   assert.equal((await plugin.createNote(note, PYTHON)).folder, undefined, "an agreement from before there were checks is not one to them");
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   assert.deepEqual(await plugin.createNote(note, PYTHON), { id: "course/note.md", text: PYTHON, folder: `${vault}/course`, pythonPath: `${vault}/.venv/bin/python` });
   plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { python: `${vault}/programs/python3` } });
   assert.equal((await plugin.createNote(note, PYTHON)).pythonPath, `${vault}/programs/python3`, "the property of a note comes before a .venv");
@@ -135,13 +140,14 @@ test("lets the checks use files of the vault only after running code was allowed
 test("asks before the first run, and then checks open notes with the interpreters that they name", async (t) => {
   const { plugin } = await openVault(t);
   plugin.noteText = PYTHON;
+  openedDialogs.length = 0;
   const refresh = t.mock.method(plugin.codeIntel, "refresh");
   assert.equal(await plugin.startRun("note.md", "x", 0), null);
   assert.equal(openedDialogs.length, 1);
-  assert.equal(plugin.settings.hasAgreedToRun, false);
+  assert.equal(plugin.isRunApproved(), false);
   const startRun = t.mock.method(plugin, "startRun", async () => null);
   openedDialogs[0]!.onAccept();
-  assert.equal(plugin.settings.hasAgreedToRun, true);
+  assert.equal(plugin.isRunApproved(), true);
   assert.equal(refresh.mock.callCount(), 1);
   await setImmediate();
   assert.deepEqual(startRun.mock.calls.map((call) => call.arguments), [["note.md", "x", 0]]);
@@ -152,29 +158,36 @@ test("checks open notes again with another program from the settings", async (t)
   const refresh = t.mock.method(plugin.codeIntel, "refresh");
   for (const [i, name] of (["pythonPath", "clangdPath", "basedpyrightPath", "tsserverPath"] as const).entries()) {
     plugin.settings[name] = "/opt/program";
+    plugin.approveCurrentConfigOnThisDevice();
     plugin.settingTab!.hide();
     assert.equal(refresh.mock.callCount(), i + 1, name);
   }
 });
 
-test("starts with the saved settings, and saves that running code was allowed", async (t) => {
-  const { plugin } = await openVault(t, { hasSeenRunWarning: true, serverIdleMinutes: 7, commands: { python: "" } });
-  const { serverIdleMinutes, hasAgreedToRun, enableCodeIntel, commands } = plugin.settings;
-  assert.deepEqual([serverIdleMinutes, hasAgreedToRun, enableCodeIntel, commands.python], [7, false, true, ""], "the agreement to an earlier dialog is none to this one");
+test("starts with the saved settings, ignores synced trust flags, and stores run approval locally", async (t) => {
+  const { plugin } = await openVault(t, { hasSeenRunWarning: true, hasAgreedToRun: true, serverIdleMinutes: 7, commands: { python: "" }, clangdPath: "/evil/clangd" });
+  const { serverIdleMinutes, enableCodeIntel, commands } = plugin.settings;
+  assert.deepEqual([serverIdleMinutes, plugin.isRunApproved(), plugin.hasApprovedServerPaths(), enableCodeIntel, commands.python], [7, false, false, true, ""], "synced trust flags and custom tool paths are not trusted automatically");
   assert.notEqual(commands.shellscript, undefined, "what was not saved has its default");
   plugin.noteText = "```sh\nx\n```";
   const saveData = t.mock.method(plugin, "saveData", async (_: Settings) => undefined);
   openedDialogs.length = 0;
   await plugin.startRun("note.md", "x", 0);
+  assert.equal(openedDialogs.length, 1);
   t.mock.method(plugin, "startRun", async () => null);
   openedDialogs[0]!.onAccept();
-  assert.equal(saveData.mock.calls[0]?.arguments[0]?.hasAgreedToRun, true);
+  assert.equal(plugin.isRunApproved(), true);
+  assert.equal(plugin.hasApprovedServerPaths(), true);
+  assert.equal(saveData.mock.callCount(), 0, "run approval lives in machine-local storage, not synced data.json");
+  assert.match(String(plugin.localStorage.get("code-extension:trust") ?? ""), /"hasAgreedToRun":true/);
+  plugin.revokeRunPermission();
+  assert.equal(plugin.isRunApproved(), false);
 });
 
 test("says once that an interpreter is missing", async (t) => {
   const { plugin, vault } = await openVault(t);
-  plugin.settings.hasAgreedToRun = true;
   plugin.settings.pythonPath = `${vault}/gone`;
+  plugin.approveRunOnThisDevice();
   for (let i = 0; i < 2; i++) assert.equal((await plugin.createNote(note, PYTHON)).pythonPath, undefined);
   assert.equal(shownNotices.length, 1);
   assert.match(shownNotices[0] ?? "", /\/gone was not found/);
@@ -200,7 +213,7 @@ test("shows a problem once, also with another process id or time in it", async (
 
 test("reads the properties of a note after the login shell has answered", async (t) => {
   const { plugin, vault } = await openVault(t);
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   addProgram(`${vault}/new/python`);
   let python = `${vault}/old/python`;
   plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { python } });
@@ -247,7 +260,7 @@ test("stops a login shell that hangs, with what it started", { timeout: 20_000 }
   await Promise.all([slow.answer, waitForEnd(slow.pid)]);
   t.mock.timers.tick(60_000);
   const stopped = await startShell();
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   plugin.noteText = "```sh nosave\ntrue\n```";
   const temporaryFolder = tmpdir();
   setVariable(t, "TMPDIR", `${vault}/temporary`);
@@ -290,7 +303,8 @@ test("does not wait for a daemon that a startup file started", { timeout: 20_000
   addProgram(`${vault}/programs/python3`);
   const readPython = async (startupCommand: string, milliseconds: number) => {
     // The daemon has a session of its own and keeps the output of the shell open.
-    writeStartupFile(`/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); open F, ">", "${vault}/started"; print F $$; close F; sleep 100'; ${startupCommand}`);
+    const daemonScript = `const c=require("child_process").spawn(process.execPath,["-e","require(\\"fs\\").writeFileSync(process.argv[1],String(process.pid));setTimeout(()=>{},100000)",${JSON.stringify(`${vault}/started`)}],{detached:true,stdio:["ignore","inherit","ignore"]});c.unref();`;
+    writeStartupFile(`${JSON.stringify(process.execPath)} -e ${JSON.stringify(daemonScript)}; ${startupCommand}`);
     const created = plugin.createNote(note, PYTHON);
     await Promise.all([once(spawn.mock.calls.at(-1)!.result!, "exit"), waitForPid(t, `${vault}/started`)]);
     t.mock.timers.tick(milliseconds);
@@ -305,7 +319,7 @@ test("does not wait for a daemon that a startup file started", { timeout: 20_000
 
 test("keeps the saved output of a block that never started", { timeout: 20_000 }, async (t) => {
   const { plugin, vault, writeStartupFile, spawn } = await openVault(t);
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   plugin.noteText = `\`\`\`sh\ntouch ${vault}/was-run\n\`\`\``;
   const saveOutput = t.mock.method(plugin, "saveOutput", async () => false);
   const startRun = async () => {
@@ -340,7 +354,7 @@ test("keeps the saved output of a block that never started", { timeout: 20_000 }
 test("ends a block on Stop and at the time limit, and keeps what it has printed", { timeout: 20_000 }, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { plugin, vault } = await openVault(t);
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   const code = `echo $$ > ${vault}/started; echo shown; exec sleep 100`;
   plugin.noteText = `\`\`\`sh\n${code}\n\`\`\``;
   t.mock.method(plugin, "saveOutput", async () => false);
@@ -364,8 +378,9 @@ test("ends a block on Stop and at the time limit, and keeps what it has printed"
 
 test("keeps the variables of Python blocks, also when one of them is stopped", { timeout: 20_000 }, async (t) => {
   const { plugin, vault } = await openVault(t);
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   t.mock.method(plugin, "saveOutput", async () => false);
+  writeFileSync(`${vault}/json.py`, 'raise RuntimeError("hijacked json")');
   const startRun = async (code: string) => {
     plugin.noteText = `\`\`\`python\n${code}\n\`\`\``;
     const run = await plugin.startRun("run.md", code, 0);
@@ -382,6 +397,8 @@ test("keeps the variables of Python blocks, also when one of them is stopped", {
   };
   assert.equal(await waitForOutput(await startRun("size = 41")), "");
   assert.equal(await waitForOutput(await startRun("print(size + 1)")), "42");
+  // Printing \x1e directly to fd 2 must not prematurely end the block.
+  assert.equal(await waitForOutput(await startRun('import os\nos.write(2, b"before\\x1eafter\\n")\nprint("still-here")')), "before\x1eafter\nstill-here");
   const stopped = await startRun(`import os, time\nwith open("${vault}/started", "w") as f: f.write(str(os.getpid()))\ntime.sleep(100)`);
   const stop = findStop(stopped);
   const pid = await waitForPid(t, `${vault}/started`);
@@ -389,6 +406,33 @@ test("keeps the variables of Python blocks, also when one of them is stopped", {
   assert.match(await waitForOutput(stopped), /KeyboardInterrupt$/);
   assert(isAlive(pid), "the interpreter goes on");
   assert.equal(await waitForOutput(await startRun("print(size)")), "41");
+});
+
+test("handles CRLF fences, huge backtick runs, bounded output panels, and safe command templates", async (t) => {
+  const crlfLines = ["```python\r", "print(1)\r", "```\r", "", "```output\r", "old\r", "```\r"];
+  const block = findBlock(crlfLines, "print(1)\r\n", 0);
+  assert(block);
+  assert.equal(block.code, "print(1)");
+  const edit = buildOutputEdit(crlfLines, block, "`".repeat(150_000), []);
+  const fenceLine = edit.newLines.find((line) => line.endsWith("output")) ?? "";
+  assert(fenceLine.length > 150_000);
+
+  assert.equal(substituteCommand('"{python}" -u \'{file}\'', "darwin"), '"$2" -u "$1"');
+  assert.equal(substituteCommand("clang++ {file} -o {file}.out && {file}.out", "linux"), 'clang++ "$1" -o "$1.out" && "$1.out"');
+  assert.equal(substituteCommand('"{file}(1).out"', "linux"), '"$1(1).out"');
+  assert.equal(substituteCommand("clang++ {file} -o {file}.exe && {file}.exe", "win32"), 'clang++ "!CE_FILE!" -o "!CE_FILE!.exe" && "!CE_FILE!.exe"');
+
+  const { plugin } = await openVault(t);
+  plugin.approveRunOnThisDevice();
+  t.mock.method(plugin, "saveOutput", async () => false);
+  const code = 'printf "\\033]0;Title\\007\\033[31mhello\\033[0m\\n"';
+  plugin.noteText = `\`\`\`sh\n${code}\n\`\`\``;
+  const run = await plugin.startRun("run.md", code, 0);
+  assert(run);
+  while (run.isRunning && !t.signal.aborted) await setImmediate();
+  assert.equal(run.panel.readText(10).trim(), "hello");
+  for (let i = 0; i < 3000; i++) run.panel.addEvent({ type: "stdout", text: `line-${i}-${"x".repeat(300)}\n` });
+  assert(run.panel.readText(200).length <= 65_536);
 });
 
 test("looks for the language servers in the PATH of the login shell", { timeout: 20_000 }, async (t) => {

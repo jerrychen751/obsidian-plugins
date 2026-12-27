@@ -39,7 +39,7 @@ for (const [name, end] of Object.entries(WAYS_TO_END)) {
     service.updateNote(note);
     await waitUntil(() => service.isSettled(note.id), "the servers");
     assert.deepEqual(service.getFindings(note.id).map(({ code, isUnknownName }) => [code, isUnknownName]), [["-Wimplicit-function-declaration", true], ["2551", true]]);
-    plugin.settings.hasAgreedToRun = true;
+    plugin.approveRunOnThisDevice();
     plugin.noteText = "```sh nosave\nsleep 60\n```";
     await plugin.startRun("run.md", "sleep 60", 0);
     pids = await retryUntil(async () => execFileSync("pgrep", ["-P", String(process.pid)], { encoding: "utf8" }).trim().split("\n").map(Number), (found) => found.length === 3);
@@ -72,7 +72,7 @@ test("starts no program that a file in the vault names before running code was a
   };
   assert.deepEqual(await check(), [["no_member_template_suggest", true], ["reportUndefinedVariable", true], ["2304", true]]);
   assert.equal(existsSync(`${vault}/ran`), false);
-  plugin.settings.hasAgreedToRun = true;
+  plugin.approveRunOnThisDevice();
   assert.deepEqual((await check()).slice(-2), [["reportUndefinedVariable", true], ["2304", true]]);
   assert.equal(existsSync(`${vault}/ran`), true, "the file does name a program");
 });
@@ -122,6 +122,7 @@ test("follows the settings once they are closed", async (t) => {
   plugin.settings.clangdPath = "/gone/clangd";
   plugin.settings.basedpyrightPath = "/gone/basedpyright";
   plugin.settings.tsserverPath = "/gone/tsserver";
+  plugin.approveCurrentConfigOnThisDevice();
   plugin.settingTab!.hide();
   plugin.codeIntelService!.updateNote({ ...note, text });
   assert.equal(await retryUntil(() => shownNotices.length, (count) => count === 3), 3);
@@ -130,6 +131,7 @@ test("follows the settings once they are closed", async (t) => {
   plugin.settings.tsserverPath = `${mkdtempSync(path.join(tmpdir(), "code-intel-"))}/tsserver.js`;
   t.after(() => rmSync(path.dirname(plugin.settings.tsserverPath), { recursive: true }));
   writeFileSync(plugin.settings.tsserverPath, "console.error(`broken\\nand more`); process.exit(1);");
+  plugin.approveCurrentConfigOnThisDevice();
   plugin.settingTab!.hide();
   plugin.codeIntelService!.updateNote({ ...note, text });
   const readNotice = () => shownNotices.find((notice) => notice.includes("broken"));

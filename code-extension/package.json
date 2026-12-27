@@ -1,8 +1,11 @@
 {
   "name": "obsidian-code-extension",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "private": true,
-  "description": "Obsidian plugin: Winter is Coming (light) and One Dark Pro (dark) code blocks highlighted with the grammars VS Code uses.",
+  "description": "Obsidian plugin for VS Code-grade code block highlighting, editing shortcuts, language-server diagnostics/hovers, code execution, and an integrated terminal.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && node esbuild.config.mjs",

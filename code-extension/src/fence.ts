@@ -42,7 +42,8 @@ function parseFence(line: string): Fence | null {
   };
 }
 
-export function findBlocks(lines: string[]): Block[] {
+export function findBlocks(rawLines: string[]): Block[] {
+  const lines = rawLines.map((line) => line.replace(/\r$/, ""));
   const blocks: Block[] = [];
   let open: { beginLine: number; fence: Fence } | null = null;
   lines.forEach((line, n) => {
@@ -71,16 +72,18 @@ export function findBlocks(lines: string[]): Block[] {
 
 // The note may have changed since the run started, so the block is found again by its code, nearest to where it was.
 export function findBlock(lines: string[], code: string, hintLine: number): Block | null {
+  const normalizedCode = code.replace(/\r\n/g, "\n").trimEnd();
   let best: Block | null = null;
   for (const block of findBlocks(lines)) {
-    if (block.fence.language === OUTPUT_LANGUAGE || block.code.trimEnd() !== code.trimEnd()) continue;
+    if (block.fence.language === OUTPUT_LANGUAGE || block.code.trimEnd() !== normalizedCode) continue;
     if (!best || Math.abs(block.beginLine - hintLine) < Math.abs(best.beginLine - hintLine)) best = block;
   }
   return best;
 }
 
 // Builds the change that puts saved output directly below a block, replacing the output of an earlier run.
-export function buildOutputEdit(lines: string[], block: Block, output: string, images: string[]): OutputEdit {
+export function buildOutputEdit(rawLines: string[], block: Block, output: string, images: string[]): OutputEdit {
+  const lines = rawLines.map((line) => line.replace(/\r$/, ""));
   const prefix = block.fence.prefix;
   let n = block.endLine + 1;
   const oldImages: string[] = [];
@@ -107,9 +110,12 @@ export function buildOutputEdit(lines: string[], block: Block, output: string, i
   if (text !== "" || images.length > 0) newLines.push(prefix.trimEnd());
   if (text !== "") {
     // The fence must be longer than any run of backticks the output itself contains.
-    const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+    let longest = 2;
+    for (const match of text.matchAll(/`+/g)) {
+      if (match[0].length > longest) longest = match[0].length;
+    }
     const marker = "`".repeat(longest + 1);
-    newLines.push(prefix + marker + OUTPUT_LANGUAGE, ...text.split("\n").map((line) => prefix + line), prefix + marker);
+    newLines.push(prefix + marker + OUTPUT_LANGUAGE, ...text.replace(/\r\n/g, "\n").split("\n").map((line) => prefix + line), prefix + marker);
   }
   for (const image of images) newLines.push(`${prefix}![[${image}]]`);
   return { fromLine: block.endLine + 1, toLine, newLines, oldImages };

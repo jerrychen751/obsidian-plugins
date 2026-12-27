@@ -1,5 +1,9 @@
 import type { ChildProcess, ChildProcessWithoutNullStreams } from "child_process";
+import type { Writable } from "stream";
+import { DEFAULT_COMMANDS, getDefaultCommands, substituteCommand } from "./command";
 import sessionDriver from "./session_driver.py";
+
+export { DEFAULT_COMMANDS, getDefaultCommands, substituteCommand };
 
 export type RunEvent =
   | { type: "stdout"; text: string }
@@ -12,29 +16,50 @@ export interface RunHandle {
   stop(): void;
 }
 
-// {file} becomes the temporary file that holds the block, {python} the interpreter chosen for the note.
-export const DEFAULT_COMMANDS: Record<string, string> = {
-  python: "{python} -u {file}",
-  javascript: "node {file}",
-  typescript: "npx --yes tsx {file}",
-  shellscript: "zsh {file}",
-  cpp: "clang++ -std=c++23 {file} -o {file}.out && {file}.out",
-};
-
+const MAX_DRIVER_LINE_BYTES = 16 * 1024 * 1024;
 const live = new Set<ChildProcess>();
+const liveFolders = new Set<string>();
 
 // Node modules load inside the functions that need them: a top-level import would run on a phone, where they do not exist.
 function loadChildProcess(): typeof import("child_process") {
   return require("child_process") as typeof import("child_process");
 }
+
 let shellPath: Promise<string> | undefined;
+let shellPathRetryTimer: number | undefined;
 let isShuttingDown = false;
+
+export function resetRunnerState(): void {
+  isShuttingDown = false;
+  shellPath = undefined;
+  if (shellPathRetryTimer !== undefined) {
+    window.clearTimeout(shellPathRetryTimer);
+    shellPathRetryTimer = undefined;
+  }
+}
+
+function getShellPathCommand(): { executable: string; args: string[] } {
+  const fallback = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh";
+  const executable = process.env.SHELL?.trim() || fallback;
+  const name = executable.split("/").pop()?.toLowerCase() ?? "";
+  if (name === "zsh") {
+    return { executable, args: ["-lic", 'printf "__CE_PATH_START__%s__CE_PATH_END__\\n" "$PATH"'] };
+  }
+  if (name === "fish") {
+    return { executable, args: ["-lc", 'printf "__CE_PATH_START__%s__CE_PATH_END__\\n" (string join ":" $PATH)'] };
+  }
+  return { executable, args: ["-lc", 'printf "__CE_PATH_START__%s__CE_PATH_END__\\n" "$PATH"'] };
+}
 
 // Asks the login shell for its PATH, and again a minute after it gave none.
 function askShellForPath(): Promise<string> {
+  if (process.platform === "win32") {
+    return Promise.resolve(process.env.PATH ?? process.env.Path ?? "");
+  }
   return new Promise((resolve) => {
+    const { executable, args } = getShellPathCommand();
     // A startup file that waits for input would hold every run, so it gets none. A program that it starts can hang too, and ends with the group of the shell.
-    const shell = loadChildProcess().spawn("/bin/zsh", ["-lic", "echo __PATH__$PATH"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const shell = loadChildProcess().spawn(executable, args, { detached: true, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     live.add(shell);
     const timer = window.setTimeout(() => {
       // An interactive zsh ignores SIGTERM.
@@ -47,7 +72,7 @@ function askShellForPath(): Promise<string> {
     shell.stdout.setEncoding("utf8").on("data", (text: string) => {
       // The PATH comes last, so what a startup file prints before it is not kept.
       output = (output + text).slice(-100_000);
-      found = /__PATH__(.+)\n/.exec(output)?.[1];
+      found = /__CE_PATH_START__(.+?)__CE_PATH_END__\n/.exec(output)?.[1];
       if (!found) return;
       shell.stdout.destroy();
       resolve(found);
@@ -59,7 +84,13 @@ function askShellForPath(): Promise<string> {
       live.delete(shell);
       if (found) return;
       console.error(`Code Extension: the login shell gave no PATH, so programs from Homebrew or nvm may not be found. It ended with ${code ?? signal}.`);
-      window.setTimeout(() => (shellPath = undefined), 60_000);
+      if (!isShuttingDown) {
+        if (shellPathRetryTimer !== undefined) window.clearTimeout(shellPathRetryTimer);
+        shellPathRetryTimer = window.setTimeout(() => {
+          shellPathRetryTimer = undefined;
+          shellPath = undefined;
+        }, 60_000);
+      }
       resolve(process.env.PATH ?? "/usr/bin:/bin");
     });
   });
@@ -75,14 +106,37 @@ export async function loadShellPath(): Promise<string> {
   return new Promise(() => undefined);
 }
 
-function quoteForShell(text: string): string {
-  return "'" + text.replace(/'/g, "'\\''") + "'";
-}
-
-// The negative pid addresses the whole process group, so a compiler or a program the block started stops too.
+// The negative pid addresses the whole process group on POSIX, so a compiler or a program the block started stops too.
 function signalGroup(child: ChildProcess, signal: "SIGTERM" | "SIGKILL" | "SIGINT"): void {
-  // Once a process has ended, macOS may give its number to another program.
+  // Once a process has ended, the OS may give its number to another program.
   if (child.pid === undefined || !live.has(child)) return;
+  if (process.platform === "win32") {
+    if (signal === "SIGINT") {
+      try {
+        child.kill("SIGINT");
+      } catch {
+        // The process already exited.
+      }
+      return;
+    }
+    try {
+      const killer = loadChildProcess().spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      killer.on("error", () => {
+        try {
+          child.kill();
+        } catch {
+          // The process already exited.
+        }
+      });
+    } catch {
+      try {
+        child.kill();
+      } catch {
+        // The process already exited.
+      }
+    }
+    return;
+  }
   try {
     process.kill(-child.pid, signal);
   } catch {
@@ -92,15 +146,40 @@ function signalGroup(child: ChildProcess, signal: "SIGTERM" | "SIGKILL" | "SIGIN
 
 export function stopProcess(child: ChildProcessWithoutNullStreams): void {
   signalGroup(child, "SIGTERM");
-  window.setTimeout(() => signalGroup(child, "SIGKILL"), 2000);
+  if (process.platform === "win32") return;
+  const killTimer = window.setTimeout(() => signalGroup(child, "SIGKILL"), 2000);
+  child.once("close", () => window.clearTimeout(killTimer));
 }
 
 // hasControlPipe opens a fourth pipe, which the terminal uses to send the pane's size.
 // onClose gets a message in place of an exit code when the command could not start.
-export async function startProcess(command: string, args: string[], cwd: string, onClose: (code: number | null, error?: string) => void, hasControlPipe = false): Promise<ChildProcessWithoutNullStreams> {
-  const env = { ...process.env, PATH: await loadShellPath(), PYTHONIOENCODING: "utf-8", TERM: "xterm-256color" };
-  // detached puts the child in its own process group, so one signal reaches it and everything it started.
-  const child = loadChildProcess().spawn(command, args, { cwd, env, detached: true, stdio: hasControlPipe ? ["pipe", "pipe", "pipe", "pipe"] : "pipe" }) as ChildProcessWithoutNullStreams;
+export async function startProcess(
+  command: string,
+  args: string[],
+  cwd: string,
+  onClose: (code: number | null, error?: string) => void,
+  hasControlPipe = false,
+  extraEnv?: Record<string, string>,
+  windowsVerbatimArguments = false,
+): Promise<ChildProcessWithoutNullStreams> {
+  const resolvedPath = await loadShellPath();
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONIOENCODING: "utf-8", TERM: "xterm-256color", ...extraEnv };
+  if (process.platform === "win32") {
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === "path") delete env[key];
+    }
+  }
+  env.PATH = resolvedPath;
+  if (process.platform !== "win32" && !env.LANG && !env.LC_CTYPE) env.LANG = "en_US.UTF-8";
+  // detached puts the child in its own process group on POSIX, so one signal reaches it and everything it started.
+  const child = loadChildProcess().spawn(command, args, {
+    cwd,
+    env,
+    detached: process.platform !== "win32",
+    windowsHide: true,
+    ...(windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    stdio: hasControlPipe ? ["pipe", "pipe", "pipe", "pipe"] : "pipe",
+  }) as ChildProcessWithoutNullStreams;
   live.add(child);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
@@ -115,11 +194,21 @@ export async function startProcess(command: string, args: string[], cwd: string,
   // When the command cannot start at all, "error" fires before "close", and the first of the two wins.
   child.on("error", (error) => close(null, `Could not start ${command}: ${error.message}\n`));
   child.stdin.on("error", () => undefined);
+  if (hasControlPipe) (child.stdio[3] as Writable | null)?.on("error", () => undefined);
   return child;
 }
 
 export function canRun(commands: Record<string, string>, grammar: string | undefined): grammar is string {
   return grammar !== undefined && (commands[grammar] ?? "").trim() !== "";
+}
+
+function removeFolderQuietly(folder: string): void {
+  liveFolders.delete(folder);
+  try {
+    (require("fs") as typeof import("fs")).rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // Folder may already be removed or locked briefly on Windows.
+  }
 }
 
 // Runs one block from a temporary file in a fresh process.
@@ -130,10 +219,13 @@ export function runBlock(command: string, grammar: string, code: string, cwd: st
   let child: ChildProcessWithoutNullStreams | undefined;
   let folder: string | undefined;
   let isStopped = false;
+  let isFinished = false;
   let timer = 0;
   const finish = (exitCode: number | null, error?: string, wasSkipped = false): void => {
+    if (isFinished) return;
+    isFinished = true;
     window.clearTimeout(timer);
-    if (folder !== undefined) fs.rmSync(folder, { recursive: true, force: true });
+    if (folder !== undefined) removeFolderQuietly(folder);
     if (error) onEvent({ type: "stderr", text: error });
     onEvent({ type: "exit", code: exitCode, wasSkipped });
   };
@@ -142,10 +234,17 @@ export function runBlock(command: string, grammar: string, code: string, cwd: st
     await loadShellPath();
     if (isStopped) return;
     folder = fs.mkdtempSync(path.join((require("os") as typeof import("os")).tmpdir(), "code-extension-"));
+    liveFolders.add(folder);
     const file = path.join(folder, "main." + (extensions[grammar] ?? "txt"));
     fs.writeFileSync(file, code);
-    const line = command.replaceAll("{file}", quoteForShell(file)).replaceAll("{python}", quoteForShell(python));
-    const started = await startProcess("/bin/zsh", ["-c", line], cwd, finish);
+    const line = substituteCommand(command, process.platform);
+    const started = process.platform === "win32"
+      ? await startProcess(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/v:on", "/c", `"${line}"`], cwd, finish, false, { CE_FILE: file, CE_PYTHON: python }, true)
+      : await startProcess("/bin/sh", ["-c", line, "--", file, python], cwd, finish);
+    if (isStopped) {
+      stopProcess(started);
+      return;
+    }
     child = started;
     // Without this a block that reads input would wait until the time limit.
     started.stdin.end();
@@ -159,8 +258,8 @@ export function runBlock(command: string, grammar: string, code: string, cwd: st
   start().catch((error: Error) => finish(null, `Could not start the block: ${error.message}\n`, true));
   return {
     stop: () => {
-      if (child) return stopProcess(child);
       isStopped = true;
+      if (child) return stopProcess(child);
       finish(null, undefined, true);
     },
   };
@@ -171,6 +270,8 @@ export function runBlock(command: string, grammar: string, code: string, cwd: st
 interface QueuedBlock {
   code: string;
   onEvent: (event: RunEvent) => void;
+  blockId?: number;
+  hasSentInterrupt?: boolean;
   // A block is finished once the driver has reported its exit and the last of its output has arrived, in either order.
   exit?: RunEvent;
   isOutputDone?: boolean;
@@ -178,6 +279,8 @@ interface QueuedBlock {
 
 interface Session {
   python: string;
+  endMarker: string;
+  sentBlockCount: number;
   child: Promise<ChildProcessWithoutNullStreams>;
   // The first block is the one the interpreter is running. The rest wait here, so Stop can drop one before it starts.
   queue: QueuedBlock[];
@@ -201,16 +304,22 @@ function readDriverMessage(line: string): RunEvent | null {
   return null;
 }
 
+function stopSession(notePath: string, target: Session): void {
+  if (sessions.get(notePath) === target) sessions.delete(notePath);
+  void target.child.then(stopProcess);
+}
+
 export function endSession(notePath: string): void {
   const session = sessions.get(notePath);
   if (!session) return;
-  sessions.delete(notePath);
-  void session.child.then(stopProcess);
+  stopSession(notePath, session);
 }
 
 function sendFirstBlock(session: Session): void {
   const first = session.queue[0];
-  if (first) void session.child.then((child) => child.stdin.write(JSON.stringify({ code: first.code }) + "\n"));
+  if (!first) return;
+  first.blockId = ++session.sentBlockCount;
+  void session.child.then((child) => child.stdin.write(JSON.stringify({ code: first.code }) + "\n"));
 }
 
 function finishFirstBlock(session: Session): void {
@@ -223,9 +332,33 @@ function finishFirstBlock(session: Session): void {
   sendFirstBlock(session);
 }
 
+function findLongestPrefixOverlap(text: string, targets: string[]): number {
+  let keep = 0;
+  for (const target of targets) {
+    const maxLen = Math.min(text.length, target.length - 1);
+    for (let len = maxLen; len > keep; len--) {
+      if (target.startsWith(text.slice(text.length - len))) {
+        keep = len;
+        break;
+      }
+    }
+  }
+  return keep;
+}
+
+function generateEndMarker(): string {
+  const bytes = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `__CE_END_${hex}__`;
+}
+
 function startSession(notePath: string, python: string, cwd: string): Session {
+  const endMarker = generateEndMarker();
   const session: Session = {
     python,
+    endMarker,
+    sentBlockCount: 0,
     queue: [],
     lastUsed: Date.now(),
     child: startProcess(python, ["-u", "-c", sessionDriver], cwd, (_code, error) => {
@@ -234,14 +367,24 @@ function startSession(notePath: string, python: string, cwd: string): Session {
         block.onEvent({ type: "stderr", text: error ?? "\nThe Python session ended, so its variables are lost.\n" });
         block.onEvent({ type: "exit", code: null, wasSkipped: i > 0 });
       });
-    }),
+    }, false, { CE_END_MARKER: endMarker }),
   };
   void session.child.then((child) => {
     let tail = "";
     child.stdout.on("data", (chunk: string) => {
+      if (tail.length + chunk.length > MAX_DRIVER_LINE_BYTES && !chunk.includes("\n")) {
+        session.queue[0]?.onEvent({ type: "stderr", text: "\nThe Python session produced a protocol line larger than 16 MB and was restarted.\n" });
+        stopSession(notePath, session);
+        return;
+      }
       // A chunk can end in the middle of a line, and the unfinished part waits for the next chunk.
       const lines = (tail + chunk).split("\n");
       tail = lines.pop() ?? "";
+      if (tail.length > MAX_DRIVER_LINE_BYTES) {
+        session.queue[0]?.onEvent({ type: "stderr", text: "\nThe Python session produced a protocol line larger than 16 MB and was restarted.\n" });
+        stopSession(notePath, session);
+        return;
+      }
       for (const line of lines) {
         const event = readDriverMessage(line);
         const first = session.queue[0];
@@ -252,19 +395,44 @@ function startSession(notePath: string, python: string, cwd: string): Session {
         } else first.onEvent(event);
       }
     });
-    // Text here bypassed the driver: a crash of the interpreter itself, or a program the block started. It
-    // travels on its own pipe, so the driver ends each block with a \x1e character here, which arrives
-    // after everything the block's programs wrote.
+    // Text here bypassed the driver: a crash of the interpreter itself, or a program the block started.
+    // The driver writes a per-session nonce marker after each block so the plugin knows all stderr arrived.
+    let stderrTail = "";
     child.stderr.on("data", (chunk: string) => {
-      const texts = chunk.split("\x1e");
-      texts.forEach((text, i) => {
+      stderrTail += chunk;
+      while (stderrTail.length > 0) {
         const first = session.queue[0];
-        if (!first) return;
-        if (text !== "") first.onEvent({ type: "stderr", text });
-        if (i === texts.length - 1) return;
-        first.isOutputDone = true;
-        finishFirstBlock(session);
-      });
+        if (!first || first.blockId === undefined) {
+          if (stderrTail.length > 65_536) stderrTail = stderrTail.slice(-4096);
+          break;
+        }
+        const markerLf = `${session.endMarker}:${first.blockId}\n`;
+        const markerCrlf = `${session.endMarker}:${first.blockId}\r\n`;
+        const lfAt = stderrTail.indexOf(markerLf);
+        const crlfAt = stderrTail.indexOf(markerCrlf);
+        let matchAt = -1;
+        let matchLen = 0;
+        if (crlfAt !== -1 && (lfAt === -1 || crlfAt <= lfAt)) {
+          matchAt = crlfAt;
+          matchLen = markerCrlf.length;
+        } else if (lfAt !== -1) {
+          matchAt = lfAt;
+          matchLen = markerLf.length;
+        }
+        if (matchAt !== -1) {
+          const before = stderrTail.slice(0, matchAt);
+          if (before !== "") first.onEvent({ type: "stderr", text: before });
+          stderrTail = stderrTail.slice(matchAt + matchLen);
+          first.isOutputDone = true;
+          finishFirstBlock(session);
+          continue;
+        }
+        const keep = findLongestPrefixOverlap(stderrTail, [markerLf, markerCrlf]);
+        const safe = stderrTail.slice(0, stderrTail.length - keep);
+        stderrTail = stderrTail.slice(stderrTail.length - keep);
+        if (safe !== "") first.onEvent({ type: "stderr", text: safe });
+        break;
+      }
     });
   });
   const maxSessions = 3;
@@ -292,8 +460,15 @@ export function runInSession(notePath: string, python: string, code: string, cwd
   return {
     stop: () => {
       const at = session.queue.indexOf(block);
-      // Stop interrupts the running block, as Ctrl+C would, and keeps the session and its variables.
-      if (at === 0) void session.child.then((child) => signalGroup(child, "SIGINT"));
+      // Stop interrupts the running block on POSIX; a second Stop (or Stop on Windows) ends the session.
+      if (at === 0) {
+        if (block.hasSentInterrupt || process.platform === "win32") {
+          stopSession(notePath, session);
+          return;
+        }
+        block.hasSentInterrupt = true;
+        void session.child.then((child) => signalGroup(child, "SIGINT"));
+      }
       // A block that has not started yet is taken out of the queue.
       else if (at > 0) {
         session.queue.splice(at, 1);
@@ -316,6 +491,12 @@ export function endSessionsWhere(shouldEnd: (notePath: string, idleMillis: numbe
 
 export function stopAllProcesses(): void {
   isShuttingDown = true;
+  if (shellPathRetryTimer !== undefined) {
+    window.clearTimeout(shellPathRetryTimer);
+    shellPathRetryTimer = undefined;
+  }
+  shellPath = undefined;
   sessions.clear();
   for (const child of live) signalGroup(child, "SIGKILL");
+  for (const folder of [...liveFolders]) removeFolderQuietly(folder);
 }

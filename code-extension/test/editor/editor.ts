@@ -121,7 +121,7 @@ const readColors = (): Promise<string[]> => page.evaluate(() => [...window.edito
 try {
   await page.setContent(createObsidianLeafHtml([{ id: "wide", width: "1040px" }, { id: "narrow", width: "400px" }], "light"));
   await page.addStyleTag({ content: readObsidianStyles() });
-  await page.addStyleTag({ content: readFileSync(new URL("../../styles.css", import.meta.url), "utf8") });
+  await page.addStyleTag({ content: readFileSync(new URL("../../src/styles.css", import.meta.url), "utf8") });
   await page.addStyleTag({ content: ".markdown-source-view.mod-cm6 .cm-editor { height: 100%; } .markdown-source-view.mod-cm6 .cm-content { padding: 32px; }" });
   const toNote = ({ id, text }: { id: string; text: string }) => servers.createNote(text, id);
   await page.exposeFunction("updateNoteInNode", async (note: { id: string; text: string }) => {

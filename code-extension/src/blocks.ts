@@ -21,7 +21,7 @@ export function decorateRenderedBlocks(plugin: CodeExtension, el: HTMLElement, c
     }
     const text = code.textContent ?? "";
     const section = context.getSectionInfo(el);
-    const block = section ? findBlock(section.text.split("\n"), text, section.lineStart) : null;
+    const block = section ? findBlock(section.text.split(/\r?\n/), text, section.lineStart) : null;
     pre.toggleClass("code-extension-numbered", plugin.settings.showLineNumbers);
 
     if (plugin.settings.showHeader && block?.fence.title) pre.prepend(createDiv({ cls: "code-extension-title", text: block.fence.title }));

@@ -419,7 +419,19 @@
   color: var(--ce-punctuation);
 }
 
-/* Where the plugin's own highlighter colored a token, its inline style replaces Obsidian's token classes. */
+/* Where the plugin's own highlighter colored a token, its inline custom properties replace Obsidian's token classes. */
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *) span.code-extension-token,
+.markdown-source-view.mod-cm6 .HyperMD-codeblock span.code-extension-token,
+.code-extension-hover pre span.code-extension-token {
+  color: var(--ce-l);
+}
+
+:is(body.theme-dark:not(.code-extension-theme-light), body.code-extension-theme-dark)
+  :is(.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *), .markdown-source-view.mod-cm6 .HyperMD-codeblock, .code-extension-hover pre)
+  span.code-extension-token {
+  color: var(--ce-d);
+}
+
 .markdown-source-view.mod-cm6 .HyperMD-codeblock .code-extension-token {
   font-style: normal;
 }
@@ -478,8 +490,9 @@ button.code-extension-run:hover {
   right: 6px;
 }
 
-.markdown-rendered pre:not(:hover) > button.code-extension-run {
-  display: none;
+.markdown-rendered pre:not(:hover):not(:focus-within) > button.code-extension-run {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .markdown-rendered pre:has(> .code-extension-run) > button.copy-code-button {
@@ -509,6 +522,7 @@ button.code-extension-run:hover {
   inset: 0;
   background-color: var(--ce-hover-fg);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E") center / 14px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E") center / 14px no-repeat;
 }
 
 .markdown-rendered pre.code-extension-numbered code {
@@ -518,14 +532,14 @@ button.code-extension-run:hover {
 .markdown-rendered pre.code-extension-numbered .code-extension-line {
   display: block;
   position: relative;
-  padding-left: 3.2em;
+  padding-inline-start: 3.2em;
   counter-increment: code-extension-line;
 }
 
 .markdown-rendered pre.code-extension-numbered .code-extension-line::before {
   content: counter(code-extension-line);
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   width: 2.2em;
   color: var(--ce-line-number);
   text-align: right;
@@ -540,7 +554,7 @@ button.code-extension-run:hover {
 .markdown-source-view.mod-cm6 .cm-line.HyperMD-codeblock.code-extension-numbered:not(.HyperMD-list-line)::before {
   content: attr(data-code-extension-line);
   position: absolute;
-  left: 0.6em;
+  inset-inline-start: 0.6em;
   width: 2.2em;
   color: var(--ce-line-number);
   text-align: right;
@@ -595,6 +609,7 @@ button.code-extension-run:hover {
 }
 
 .code-extension-output:hover .code-extension-actions,
+.code-extension-output:focus-within .code-extension-actions,
 .code-extension-output.is-running .code-extension-actions {
   opacity: 1;
 }
