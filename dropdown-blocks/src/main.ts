@@ -584,7 +584,7 @@ const dropdownStateField = StateField.define<DropdownState>({
   },
 });
 
-// Draws the hover chunk overview box and unbroken vertical guide lines behind editor text in CM6 screen coordinates.
+// Draws persistent box outlines (collapsed and expanded), hover emphasis, and unbroken vertical guide lines behind editor text in CM6 screen coordinates.
 const dropdownVisualLayer = layer({
   above: false,
   class: "dropdown-visual-layer",
@@ -622,61 +622,55 @@ const dropdownVisualLayer = layer({
 
     const resolved = fieldState.resolved;
     const { from: vpFrom, to: vpTo } = view.viewport;
-    const markers: RectangleMarker[] = [];
-
-    // Draw the hover highlight box first so vertical guide lines remain crisp above its subtle tint.
-    if (fieldState.hovered !== undefined) {
-      const hoveredItem = resolved.find((item) => item.titleEnd === fieldState.hovered);
-      if (
-        hoveredItem &&
-        !hasCollapsedAncestor(hoveredItem, resolved, fieldState.expanded) &&
-        hoveredItem.closeTo >= vpFrom &&
-        hoveredItem.openFrom <= vpTo
-      ) {
-        const isOpen = fieldState.expanded.has(hoveredItem.titleEnd);
-        const firstBlock = view.lineBlockAt(hoveredItem.openFrom);
-        const lastPos =
-          isOpen && hoveredItem.block.closeLine > hoveredItem.block.openLine + 1 ? hoveredItem.closeFrom - 1 : hoveredItem.openFrom;
-        const lastBlock = view.lineBlockAt(lastPos);
-        const depthOffset = Math.min(hoveredItem.block.depth, MAX_VISUAL_DEPTH) * indentStep;
-        const left = isRtl
-          ? Math.max(2 * scaleX, contentLeft - 4 * scaleX)
-          : Math.max(2 * scaleX, contentLeft + depthOffset - 6 * scaleX);
-        const right = isRtl
-          ? Math.min(maxScrollRight, contentRight - depthOffset + 6 * scaleX)
-          : Math.min(maxScrollRight, contentRight + 4 * scaleX);
-        const width = Math.max(0, right - left);
-        const topPad = isOpen ? 3 * scaleY : 2 * scaleY;
-        const bottomPad = isOpen ? 5 * scaleY : 2 * scaleY;
-        const top = docTop + firstBlock.top - topPad;
-        const height = Math.max(0, lastBlock.bottom - firstBlock.top + topPad + bottomPad);
-        markers.push(new RectangleMarker(isOpen ? "dropdown-hover-box is-expanded" : "dropdown-hover-box is-collapsed", left, top, width, height));
-      }
-    }
+    const boxMarkers: RectangleMarker[] = [];
+    const guideMarkers: RectangleMarker[] = [];
 
     let hiddenUntilLine: number | undefined;
     for (const item of resolved) {
       if (hiddenUntilLine !== undefined && item.block.openLine <= hiddenUntilLine) continue;
-      if (!fieldState.expanded.has(item.titleEnd)) {
-        hiddenUntilLine = item.block.closeLine;
-        continue;
-      }
-      if (item.block.closeLine <= item.block.openLine + 1) continue;
+      const isOpen = fieldState.expanded.has(item.titleEnd);
+      if (!isOpen) hiddenUntilLine = item.block.closeLine;
       if (item.closeTo < vpFrom || item.openFrom > vpTo) continue;
 
+      const firstBlock = view.lineBlockAt(item.openFrom);
+      const lastPos =
+        isOpen && item.block.closeLine > item.block.openLine + 1 ? item.closeFrom - 1 : item.openFrom;
+      const lastBlock = view.lineBlockAt(lastPos);
+      const clampedDepth = Math.min(item.block.depth, MAX_VISUAL_DEPTH);
+      const depthOffset = clampedDepth * indentStep;
+      const endInset = clampedDepth * 6 * scaleX;
+      const left = isRtl
+        ? Math.max(2 * scaleX, contentLeft - 4 * scaleX + endInset)
+        : Math.max(2 * scaleX, contentLeft + depthOffset - 6 * scaleX);
+      const right = isRtl
+        ? Math.min(maxScrollRight, contentRight - depthOffset + 6 * scaleX)
+        : Math.min(maxScrollRight, contentRight + 4 * scaleX - endInset);
+      const width = Math.max(0, right - left);
+      const top = docTop + firstBlock.top + 2 * scaleY;
+      const bottom = docTop + (isOpen ? lastBlock.bottom + 5 * scaleY : lastBlock.bottom - 2 * scaleY);
+      const height = Math.max(0, bottom - top);
+      const cls = [
+        "dropdown-box",
+        isOpen ? "is-expanded" : "is-collapsed",
+        item.titleEnd === fieldState.hovered ? "is-hovered" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      boxMarkers.push(new RectangleMarker(cls, left, top, width, height));
+
+      if (!isOpen || item.block.closeLine <= item.block.openLine + 1) continue;
       const firstBody = view.lineBlockAt(item.openTo + 1);
       const lastBody = view.lineBlockAt(item.closeFrom - 1);
-      const depthOffset = Math.min(item.block.depth, MAX_VISUAL_DEPTH) * indentStep;
       const guideWidth = Math.max(1, scaleX);
       const guideLeft = isRtl
         ? contentRight - depthOffset - 10 * scaleX - guideWidth
         : contentLeft + depthOffset + 10 * scaleX;
       const guideTop = docTop + firstBody.top;
       const guideHeight = Math.max(0, lastBody.bottom - firstBody.top);
-      markers.push(new RectangleMarker("dropdown-guide-line", guideLeft, guideTop, guideWidth, guideHeight));
+      guideMarkers.push(new RectangleMarker("dropdown-guide-line", guideLeft, guideTop, guideWidth, guideHeight));
     }
 
-    return markers;
+    return [...boxMarkers, ...guideMarkers];
   },
 });
 

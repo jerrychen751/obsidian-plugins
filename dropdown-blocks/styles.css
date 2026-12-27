@@ -4,7 +4,16 @@
 .markdown-source-view.mod-cm6 .cm-line.dropdown-title-line {
   position: relative;
   margin-inline-start: calc((min(var(--dropdown-depth, 0), 6) + 1) * 22px) !important;
+  margin-inline-end: calc(min(var(--dropdown-depth, 0), 6) * 6px) !important;
   padding-inline-end: 30px !important;
+}
+
+.markdown-source-view.cm-s-obsidian.mod-cm6 .cm-line.dropdown-title-line {
+  padding-top: 5px;
+}
+
+.markdown-source-view.cm-s-obsidian.mod-cm6 .cm-line.dropdown-title-line.dropdown-is-collapsed {
+  padding-bottom: 5px;
 }
 
 .markdown-source-view.mod-cm6 .cm-line.dropdown-title-line.is-click-to-toggle {
@@ -49,7 +58,7 @@
 
 .markdown-source-view.mod-cm6 .cm-line.dropdown-title-line .dropdown-edit-btn {
   position: absolute;
-  top: 2px;
+  top: 6px;
   inset-inline-end: 2px;
   display: inline-flex;
   align-items: center;
@@ -65,9 +74,9 @@
   transition: opacity 0.1s ease-out, background-color 0.1s ease-out, color 0.1s ease-out;
 }
 
-/* Heading lines add top spacing equal to --p-spacing, so shift the edit button down to align with the text. */
+/* Heading lines are taller than body text, so nudge the edit button slightly lower to stay centered. */
 .markdown-source-view.mod-cm6 .cm-line.dropdown-title-line.HyperMD-header .dropdown-edit-btn {
-  top: calc(var(--p-spacing, 0px) + 4px);
+  top: 8px;
 }
 
 .markdown-source-view.mod-cm6 .cm-line.dropdown-title-line.is-hovered .dropdown-edit-btn,
@@ -123,17 +132,17 @@
 .markdown-source-view.mod-cm6 .cm-line.dropdown-body-line,
 .markdown-source-view.mod-cm6 .cm-content > .dropdown-body-widget {
   margin-inline-start: calc((min(var(--dropdown-depth, 0), 6) + 1) * 22px) !important;
-  margin-inline-end: 8px !important;
+  margin-inline-end: calc(8px + min(var(--dropdown-depth, 0), 6) * 6px) !important;
 }
 
 /* Obsidian forces direction: ltr on fenced code lines, so flip physical margins back for RTL notes. */
 .markdown-source-view.mod-cm6:is(.is-rtl, .mod-rtl) .cm-line.HyperMD-codeblock.dropdown-body-line {
-  margin-left: 8px !important;
+  margin-left: calc(8px + min(var(--dropdown-depth, 0), 6) * 6px) !important;
   margin-right: calc((min(var(--dropdown-depth, 0), 6) + 1) * 22px) !important;
 }
 
 .markdown-source-view.mod-cm6 .dropdown-end-spacer {
-  height: 4px;
+  height: 10px;
   line-height: 0;
   font-size: 0;
   pointer-events: none;
@@ -149,7 +158,7 @@
   pointer-events: none;
 }
 
-.markdown-source-view.mod-cm6 .dropdown-hover-box {
+.markdown-source-view.mod-cm6 .dropdown-box {
   position: absolute;
   box-sizing: border-box;
   border-radius: var(--radius-m);
@@ -157,13 +166,17 @@
   pointer-events: none;
 }
 
+.markdown-source-view.mod-cm6 .dropdown-box.is-hovered {
+  border-color: var(--background-modifier-border-focus);
+}
+
 /* --background-modifier-hover is already translucent in Obsidian, so mix at high strength to avoid double-attenuation. */
-.markdown-source-view.mod-cm6 .dropdown-hover-box.is-collapsed {
+.markdown-source-view.mod-cm6 .dropdown-box.is-collapsed.is-hovered {
   background-color: var(--background-modifier-hover);
   background-color: color-mix(in srgb, var(--background-modifier-hover) 80%, transparent);
 }
 
-.markdown-source-view.mod-cm6 .dropdown-hover-box.is-expanded {
+.markdown-source-view.mod-cm6 .dropdown-box.is-expanded.is-hovered {
   background-color: var(--background-modifier-hover);
   background-color: color-mix(in srgb, var(--background-modifier-hover) 45%, transparent);
 }

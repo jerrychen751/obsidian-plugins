@@ -34,6 +34,13 @@ const FIXTURE = [
   "Body of an untitled dropdown.",
   "%%/dropdown%%",
   "",
+  "*Consecutive first*%%dropdown%%",
+  "First consecutive body.",
+  "%%/dropdown%%",
+  "*Consecutive second*%%dropdown%%",
+  "Second consecutive body.",
+  "%%/dropdown%%",
+  "",
   "Plain standalone question to convert via menu.",
 ].join("\n");
 
@@ -83,18 +90,63 @@ try {
   await page.evaluate((doc: string) => window.createDropdownEditor(document.querySelector("#main")!, "main", doc), FIXTURE);
   await waitFrames();
 
-  // 1. Collapsed by default with no leaked raw markers.
+  // 1. Collapsed by default with no leaked raw markers and compact persistent outlines around every visible dropdown.
   const initial = await page.evaluate(() => {
     const content = document.querySelector("#main .cm-content")!;
     const text = content.textContent ?? "";
+    const boxes = [...document.querySelectorAll<HTMLElement>("#main .dropdown-box.is-collapsed")];
+    const firstStyle = boxes[0] ? getComputedStyle(boxes[0]) : null;
+    const rects = boxes.map((el) => {
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, height: rect.height };
+    });
     return {
       hasMarker: text.includes("%%dropdown%%") || text.includes("%%/dropdown%%"),
       hasBody: text.includes("Two services diverged"),
       headerCount: content.querySelectorAll(".dropdown-title-line").length,
       bodyCount: content.querySelectorAll(".dropdown-body-line").length,
+      boxCount: boxes.length,
+      hoveredBoxCount: document.querySelectorAll("#main .dropdown-box.is-hovered").length,
+      borderWidth: firstStyle?.borderTopWidth ?? "",
+      borderColor: firstStyle?.borderTopColor ?? "",
+      bg: firstStyle?.backgroundColor ?? "",
+      rects,
     };
   });
-  assert.deepEqual(initial, { hasMarker: false, hasBody: false, headerCount: 2, bodyCount: 0 }, "starts collapsed with hidden markers");
+  assert.equal(initial.hasMarker, false, "starts collapsed with hidden markers");
+  assert.equal(initial.hasBody, false, "starts collapsed with hidden body");
+  assert.equal(initial.headerCount, 4, "four top-level dropdown headers render");
+  assert.equal(initial.bodyCount, 0, "starts with zero expanded body lines");
+  assert.equal(initial.boxCount, 4, "every collapsed top-level dropdown shows a persistent outline");
+  assert.equal(initial.hoveredBoxCount, 0, "no dropdown is hovered initially");
+  assert.equal(initial.borderWidth, "1px", "collapsed resting box has 1px outline");
+  assert(parseAlpha(initial.borderColor) > 0.05, `collapsed resting box outline is visible in light theme: ${initial.borderColor}`);
+  assert.equal(parseAlpha(initial.bg), 0, `collapsed resting box keeps transparent background: ${initial.bg}`);
+  assert(initial.rects[0]!.height >= 24, `collapsed box wraps title text cleanly: ${JSON.stringify(initial.rects[0])}`);
+  assert(
+    initial.rects[2]!.bottom < initial.rects[3]!.top,
+    `consecutive collapsed boxes stay separated vertically: ${JSON.stringify(initial.rects.slice(2, 4))}`,
+  );
+  const collapsedBoxTop = initial.rects[0]!.top;
+  const restingCollapsedBorderColor = initial.borderColor;
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "light-collapsed-unhovered.png") });
+
+  await page.evaluate(() => {
+    document.body.className = "theme-dark mod-macos";
+  });
+  await waitFrames();
+  const darkInitial = await page.evaluate(() => {
+    const box = document.querySelector<HTMLElement>("#main .dropdown-box.is-collapsed")!;
+    const style = getComputedStyle(box);
+    return { borderColor: style.borderTopColor, bg: style.backgroundColor };
+  });
+  assert(parseAlpha(darkInitial.borderColor) > 0.05, `collapsed resting box outline is visible in dark theme: ${darkInitial.borderColor}`);
+  assert.equal(parseAlpha(darkInitial.bg), 0, `dark collapsed resting box keeps transparent background: ${darkInitial.bg}`);
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "dark-collapsed-unhovered.png") });
+  await page.evaluate(() => {
+    document.body.className = "theme-light mod-macos";
+  });
+  await waitFrames();
 
   // 2. Empty-title dropdown stays on a single line (no trailing <br> wrap).
   const emptyTitleMetrics = await page.evaluate(() => {
@@ -128,18 +180,33 @@ try {
   await page.mouse.move(collapsedHeader.titleX, collapsedHeader.titleY);
   await waitFrames();
   const hoverCollapsed = await page.evaluate(() => {
-    const box = document.querySelector<HTMLElement>("#main .dropdown-hover-box");
+    const box = document.querySelector<HTMLElement>("#main .dropdown-box.is-collapsed.is-hovered");
     if (!box) return null;
     const rect = box.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom, width: rect.width, bg: getComputedStyle(box).backgroundColor };
+    const style = getComputedStyle(box);
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      bg: style.backgroundColor,
+      borderWidth: style.borderTopWidth,
+      borderColor: style.borderTopColor,
+    };
   });
   assert(hoverCollapsed, "hovering collapsed title shows hover overview box");
+  assert.equal(hoverCollapsed.borderWidth, "1px", "collapsed hover box has 1px border");
+  assert(parseAlpha(hoverCollapsed.borderColor) > 0.05, `collapsed hover box has visible border: ${hoverCollapsed.borderColor}`);
+  assert.notEqual(
+    hoverCollapsed.borderColor,
+    restingCollapsedBorderColor,
+    `hovering collapsed dropdown darkens box border: ${hoverCollapsed.borderColor} vs ${restingCollapsedBorderColor}`,
+  );
   assert(parseAlpha(hoverCollapsed.bg) > 0.02, `hover box has visible fill: ${hoverCollapsed.bg}`);
   if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "light-collapsed-hover.png") });
 
   await page.mouse.move(collapsedHeader.chevronX, collapsedHeader.chevronY);
   await waitFrames();
-  const hoverChevronCount = await page.evaluate(() => document.querySelectorAll("#main .dropdown-hover-box").length);
+  const hoverChevronCount = await page.evaluate(() => document.querySelectorAll("#main .dropdown-box.is-collapsed.is-hovered").length);
   assert.equal(hoverChevronCount, 1, "hovering chevron widget keeps hover overview box alive");
 
   // 4. Click anywhere on title text expands and immediately formats Live Preview Markdown despite capture-phase mousedown gate.
@@ -168,7 +235,79 @@ try {
   assert.equal(expandedState.rawUnformattedBullets, 0, "no unformatted '- ' bullet lines after expand");
   assert(expandedState.listBullets >= 2, `bullets rendered immediately on expand: ${expandedState.listBullets}`);
 
-  // 5. Hovering expanded dropdown frames the entire open section, and inline List-Indent + guide + code-extension stay intact.
+  // 5. Unhovered expanded dropdown keeps a persistent neutral box outline with transparent fill, and its collapsed nested dropdown shows a compact inset box.
+  await page.mouse.move(0, 0);
+  await waitFrames();
+  const expandedUnhovered = await page.evaluate(() => {
+    const root = document.querySelector("#main")!;
+    const header = root.querySelector<HTMLElement>(".dropdown-title-line")!;
+    const bodyLines = [...root.querySelectorAll<HTMLElement>(".dropdown-body-line")];
+    const lastBody = bodyLines[bodyLines.length - 1]!;
+    const expandedBoxes = [...root.querySelectorAll<HTMLElement>(".dropdown-box.is-expanded")];
+    const collapsedBoxes = [...root.querySelectorAll<HTMLElement>(".dropdown-box.is-collapsed")];
+    const box = expandedBoxes[0]!;
+    const style = getComputedStyle(box);
+    const outerRect = box.getBoundingClientRect();
+    const nestedCollapsedRect = collapsedBoxes[0]!.getBoundingClientRect();
+    return {
+      expandedCount: expandedBoxes.length,
+      collapsedCount: collapsedBoxes.length,
+      hoveredBoxes: root.querySelectorAll(".dropdown-box.is-hovered").length,
+      headerTop: header.getBoundingClientRect().top,
+      lastBodyBottom: lastBody.getBoundingClientRect().bottom,
+      outer: { left: outerRect.left, right: outerRect.right, top: outerRect.top, bottom: outerRect.bottom },
+      nestedCollapsed: {
+        left: nestedCollapsedRect.left,
+        right: nestedCollapsedRect.right,
+        top: nestedCollapsedRect.top,
+        bottom: nestedCollapsedRect.bottom,
+      },
+      bg: style.backgroundColor,
+      borderWidth: style.borderTopWidth,
+      borderColor: style.borderTopColor,
+    };
+  });
+  assert.equal(expandedUnhovered.expandedCount, 1, "unhovered expanded dropdown renders one expanded box");
+  assert.equal(expandedUnhovered.collapsedCount, 4, "nested collapsed dropdown and three remaining collapsed dropdowns each render compact boxes");
+  assert.equal(expandedUnhovered.hoveredBoxes, 0, "unhovered expanded dropdown is not marked hovered");
+  assert.equal(expandedUnhovered.borderWidth, "1px", "expanded box has 1px outline");
+  assert(parseAlpha(expandedUnhovered.borderColor) > 0.05, `expanded box outline is visible in light theme: ${expandedUnhovered.borderColor}`);
+  assert.equal(parseAlpha(expandedUnhovered.bg), 0, `unhovered expanded box keeps transparent background: ${expandedUnhovered.bg}`);
+  assert(
+    expandedUnhovered.outer.top <= expandedUnhovered.headerTop + 3 && expandedUnhovered.outer.bottom >= expandedUnhovered.lastBodyBottom + 3,
+    `expanded box frames full open dropdown: ${JSON.stringify(expandedUnhovered)}`,
+  );
+  assert(
+    Math.abs(expandedUnhovered.outer.top - collapsedBoxTop) <= 1,
+    `expanding keeps top border stable without vertical jump: ${expandedUnhovered.outer.top} vs ${collapsedBoxTop}`,
+  );
+  assert(
+    expandedUnhovered.nestedCollapsed.left > expandedUnhovered.outer.left + 8 &&
+      expandedUnhovered.nestedCollapsed.right < expandedUnhovered.outer.right - 2 &&
+      expandedUnhovered.nestedCollapsed.top > expandedUnhovered.outer.top &&
+      expandedUnhovered.nestedCollapsed.bottom < expandedUnhovered.outer.bottom,
+    `collapsed nested box sits strictly inside outer expanded box: ${JSON.stringify(expandedUnhovered)}`,
+  );
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "light-expanded-unhovered.png") });
+
+  await page.evaluate(() => {
+    document.body.className = "theme-dark mod-macos";
+  });
+  await waitFrames();
+  const darkExpandedUnhovered = await page.evaluate(() => {
+    const box = document.querySelector<HTMLElement>("#main .dropdown-box.is-expanded")!;
+    const style = getComputedStyle(box);
+    return { bg: style.backgroundColor, borderColor: style.borderTopColor };
+  });
+  assert(parseAlpha(darkExpandedUnhovered.borderColor) > 0.05, `dark theme expanded box outline is visible: ${darkExpandedUnhovered.borderColor}`);
+  assert.equal(parseAlpha(darkExpandedUnhovered.bg), 0, `dark theme unhovered expanded box keeps transparent background: ${darkExpandedUnhovered.bg}`);
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "dark-expanded-unhovered.png") });
+  await page.evaluate(() => {
+    document.body.className = "theme-light mod-macos";
+  });
+  await waitFrames();
+
+  // 6. Hovering expanded dropdown darkens the outline and adds subtle fill without duplicating the box, keeping inline List-Indent + guide + code-extension intact.
   await page.mouse.move(collapsedHeader.titleX, collapsedHeader.titleY);
   await waitFrames();
   const layout = await page.evaluate(() => {
@@ -176,13 +315,18 @@ try {
     const header = root.querySelector<HTMLElement>(".dropdown-title-line")!;
     const bodyLines = [...root.querySelectorAll<HTMLElement>(".dropdown-body-line")];
     const lastBody = bodyLines[bodyLines.length - 1]!;
-    const hoverBox = root.querySelector<HTMLElement>(".dropdown-hover-box")!;
+    const hoverBox = root.querySelector<HTMLElement>(".dropdown-box.is-expanded.is-hovered")!;
     const guide = root.querySelector<HTMLElement>(".dropdown-guide-line")!;
     const listLines = [...root.querySelectorAll<HTMLElement>(".dropdown-body-line.HyperMD-list-line")];
     const bullet1 = listLines[0]!.querySelector<HTMLElement>(".list-bullet")!;
     const bullet2 = listLines[1]!.querySelector<HTMLElement>(".list-bullet")!;
     const codeNumbered = root.querySelector<HTMLElement>(".dropdown-body-line.HyperMD-codeblock.code-extension-numbered")!;
+    const hoverStyle = getComputedStyle(hoverBox);
     return {
+      expandedBoxes: root.querySelectorAll(".dropdown-box.is-expanded").length,
+      hoveredBoxes: root.querySelectorAll(".dropdown-box.is-hovered").length,
+      hoverBg: hoverStyle.backgroundColor,
+      hoverBorder: hoverStyle.borderTopColor,
       headerTop: header.getBoundingClientRect().top,
       lastBodyBottom: lastBody.getBoundingClientRect().bottom,
       hoverTop: hoverBox.getBoundingClientRect().top,
@@ -196,7 +340,16 @@ try {
       codeBeforeContent: getComputedStyle(codeNumbered, "::before").content,
     };
   });
-  assert(layout.hoverTop <= layout.headerTop + 2 && layout.hoverBottom >= layout.lastBodyBottom - 2, `hover box covers full open dropdown: ${JSON.stringify(layout)}`);
+  assert.equal(layout.expandedBoxes, 1, "hovering expanded dropdown does not stack a second expanded box");
+  assert.equal(layout.hoveredBoxes, 1, "only the hovered expanded dropdown carries is-hovered");
+  assert(parseAlpha(layout.hoverBg) > 0.02, `hovered expanded box has visible fill: ${layout.hoverBg}`);
+  assert(parseAlpha(layout.hoverBorder) > 0.05, `hovered expanded box has visible border: ${layout.hoverBorder}`);
+  assert.notEqual(
+    layout.hoverBorder,
+    expandedUnhovered.borderColor,
+    `hovering expanded dropdown darkens box border: ${layout.hoverBorder} vs ${expandedUnhovered.borderColor}`,
+  );
+  assert(layout.hoverTop <= layout.headerTop + 3 && layout.hoverBottom >= layout.lastBodyBottom + 3, `hover box covers full open dropdown: ${JSON.stringify(layout)}`);
   assert(layout.listInlinePad > 0 && layout.listMarginLeft > 0, `list line keeps inline padding and dropdown margin: ${JSON.stringify(layout)}`);
   assert(layout.bullet1Left - layout.guideRight >= 6, `bullet sits cleanly right of guide: ${JSON.stringify(layout)}`);
   assert(layout.bullet2Left > layout.bullet1Left + 10, `nested bullet indents further right than level-1 bullet: ${JSON.stringify(layout)}`);
@@ -204,19 +357,130 @@ try {
   assert(layout.codeBeforeContent && layout.codeBeforeContent !== "none", `code-extension line numbers survive: ${layout.codeBeforeContent}`);
   if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "light-expanded-hover.png") });
 
-  // 6. Dark theme preserves visible hover/guide styling and clean layout.
+  // 7. Dark theme preserves visible hover/guide styling and darker hover border contrast.
   await page.evaluate(() => {
     document.body.className = "theme-dark mod-macos";
   });
   await waitFrames();
-  const darkHoverBg = await page.evaluate(() => {
-    const box = document.querySelector<HTMLElement>("#main .dropdown-hover-box");
-    return box ? getComputedStyle(box).backgroundColor : "";
+  const darkHover = await page.evaluate(() => {
+    const box = document.querySelector<HTMLElement>("#main .dropdown-box.is-expanded.is-hovered");
+    if (!box) return { bg: "", border: "" };
+    const style = getComputedStyle(box);
+    return { bg: style.backgroundColor, border: style.borderTopColor };
   });
-  assert(parseAlpha(darkHoverBg) > 0.02, `dark theme hover box is visible: ${darkHoverBg}`);
+  assert(parseAlpha(darkHover.bg) > 0.02, `dark theme hover box is visible: ${darkHover.bg}`);
+  assert(parseAlpha(darkHover.border) > 0.05, `dark theme hover box border is visible: ${darkHover.border}`);
+  assert.notEqual(
+    darkHover.border,
+    darkExpandedUnhovered.borderColor,
+    `dark theme hover darkens/strengthens border: ${darkHover.border} vs ${darkExpandedUnhovered.borderColor}`,
+  );
   if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "dark-expanded-hover.png") });
   await page.evaluate(() => {
     document.body.className = "theme-light mod-macos";
+  });
+  await waitFrames();
+
+  // 8. Nested expanded dropdown nests strictly inside the outer box on all sides without overlapping the line below.
+  const nestedHeaderPos = await page.evaluate(() => {
+    const header = [...document.querySelectorAll<HTMLElement>("#main .dropdown-title-line")].find((el) =>
+      (el.textContent ?? "").includes("Nested follow-up detail"),
+    )!;
+    const rect = header.getBoundingClientRect();
+    return { x: rect.left + rect.width * 0.4, y: rect.top + rect.height * 0.5 };
+  });
+  await page.mouse.click(nestedHeaderPos.x, nestedHeaderPos.y);
+  await waitFrames();
+  await page.mouse.move(0, 0);
+  await waitFrames();
+  const nestedLayout = await page.evaluate(() => {
+    const root = document.querySelector("#main")!;
+    const boxes = [...root.querySelectorAll<HTMLElement>(".dropdown-box.is-expanded")].map((el) => {
+      const rect = el.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    });
+    const resultLine = [...root.querySelectorAll<HTMLElement>(".dropdown-body-line")].find((el) =>
+      (el.textContent ?? "").includes("Shipped on schedule"),
+    )!;
+    return {
+      boxes,
+      hoveredCount: root.querySelectorAll(".dropdown-box.is-hovered").length,
+      resultTop: resultLine.getBoundingClientRect().top,
+    };
+  });
+  assert.equal(nestedLayout.boxes.length, 2, "outer and inner expanded dropdowns both draw boxes");
+  assert.equal(nestedLayout.hoveredCount, 0, "neither nested box is hovered when pointer is outside");
+  const [outerBox, innerBox] = nestedLayout.boxes;
+  assert(outerBox && innerBox);
+  assert(innerBox.left > outerBox.left + 8, `inner box insets left of outer: ${JSON.stringify(nestedLayout)}`);
+  assert(innerBox.right < outerBox.right - 2, `inner box insets right of outer: ${JSON.stringify(nestedLayout)}`);
+  assert(innerBox.top > outerBox.top, `inner box sits below outer top: ${JSON.stringify(nestedLayout)}`);
+  assert(innerBox.bottom < outerBox.bottom, `inner box sits above outer bottom: ${JSON.stringify(nestedLayout)}`);
+  assert(nestedLayout.resultTop >= innerBox.bottom - 1, `Result line clears inner box bottom: ${JSON.stringify(nestedLayout)}`);
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "light-nested-expanded.png") });
+
+  await page.evaluate(() => {
+    document.body.className = "theme-dark mod-macos";
+  });
+  await waitFrames();
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "dark-nested-expanded.png") });
+  await page.evaluate(() => {
+    document.body.className = "theme-light mod-macos";
+  });
+  await waitFrames();
+
+  await page.mouse.move(nestedHeaderPos.x, nestedHeaderPos.y);
+  await waitFrames();
+  const nestedHoverState = await page.evaluate(() => ({
+    hoveredCount: document.querySelectorAll("#main .dropdown-box.is-expanded.is-hovered").length,
+    unhoveredCount: document.querySelectorAll("#main .dropdown-box.is-expanded:not(.is-hovered)").length,
+  }));
+  assert.deepEqual(nestedHoverState, { hoveredCount: 1, unhoveredCount: 1 }, "hovering inner expanded box highlights only inner box");
+  await page.mouse.click(nestedHeaderPos.x, nestedHeaderPos.y);
+  await waitFrames();
+
+  // 9. Consecutive expanded dropdowns with no blank line between them do not overlap vertically.
+  for (const label of ["Consecutive first", "Consecutive second"]) {
+    const pos = await page.evaluate((needle: string) => {
+      const header = [...document.querySelectorAll<HTMLElement>("#main .dropdown-title-line")].find((el) =>
+        (el.textContent ?? "").includes(needle),
+      )!;
+      header.scrollIntoView({ block: "center" });
+      const rect = header.getBoundingClientRect();
+      return { x: rect.left + rect.width * 0.4, y: rect.top + rect.height * 0.5 };
+    }, label);
+    await waitFrames();
+    await page.mouse.click(pos.x, pos.y);
+    await waitFrames();
+  }
+  await page.mouse.move(0, 0);
+  await waitFrames();
+  const consecutiveBoxes = await page.evaluate(() => {
+    const boxes = [...document.querySelectorAll<HTMLElement>("#main .dropdown-box.is-expanded")].map((el) => {
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    });
+    return boxes.slice(-2);
+  });
+  assert.equal(consecutiveBoxes.length, 2, "both consecutive expanded dropdowns draw boxes");
+  assert(
+    consecutiveBoxes[0]!.bottom < consecutiveBoxes[1]!.top,
+    `consecutive expanded boxes stay separated vertically: ${JSON.stringify(consecutiveBoxes)}`,
+  );
+  if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, "light-consecutive-expanded.png") });
+  for (const label of ["Consecutive first", "Consecutive second"]) {
+    const pos = await page.evaluate((needle: string) => {
+      const header = [...document.querySelectorAll<HTMLElement>("#main .dropdown-title-line")].find((el) =>
+        (el.textContent ?? "").includes(needle),
+      )!;
+      const rect = header.getBoundingClientRect();
+      return { x: rect.left + rect.width * 0.4, y: rect.top + rect.height * 0.5 };
+    }, label);
+    await page.mouse.click(pos.x, pos.y);
+    await waitFrames();
+  }
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>("#main .cm-scroller")!.scrollTop = 0;
   });
   await waitFrames();
 
@@ -289,15 +553,22 @@ try {
   assert.equal(menuRoundTrip.unwrapped, true);
   assert.equal(menuRoundTrip.matchesBefore, true, "unwrap-dropdown restores original content");
 
-  // 11. Source Mode reveals raw boundaries, and returning to Live Preview hides them again.
+  // 11. Source Mode reveals raw boundaries and hides box outlines, and returning to Live Preview restores them.
   await page.evaluate(() => window.setLivePreview("main", false));
   await waitFrames();
-  const inSourceMode = await page.evaluate(() => document.querySelector("#main .cm-content")?.textContent?.includes("%%dropdown%%") ?? false);
-  assert.equal(inSourceMode, true, "Source Mode shows raw %%dropdown%% markers");
+  const inSourceMode = await page.evaluate(() => ({
+    hasMarkers: document.querySelector("#main .cm-content")?.textContent?.includes("%%dropdown%%") ?? false,
+    boxCount: document.querySelectorAll("#main .dropdown-box").length,
+  }));
+  assert.deepEqual(inSourceMode, { hasMarkers: true, boxCount: 0 }, "Source Mode shows raw %%dropdown%% markers and no boxes");
   await page.evaluate(() => window.setLivePreview("main", true));
   await waitFrames();
-  const backToLivePreview = await page.evaluate(() => document.querySelector("#main .cm-content")?.textContent?.includes("%%dropdown%%") ?? false);
-  assert.equal(backToLivePreview, false, "returning to Live Preview hides markers again");
+  const backToLivePreview = await page.evaluate(() => ({
+    hasMarkers: document.querySelector("#main .cm-content")?.textContent?.includes("%%dropdown%%") ?? false,
+    expandedBoxes: document.querySelectorAll("#main .dropdown-box.is-expanded").length,
+  }));
+  assert.equal(backToLivePreview.hasMarkers, false, "returning to Live Preview hides markers again");
+  assert(backToLivePreview.expandedBoxes >= 1, `returning to Live Preview restores expanded box outline: ${JSON.stringify(backToLivePreview)}`);
 
   assert.deepEqual(errors, [], `zero console/page errors: ${JSON.stringify(errors)}`);
   console.log("The dropdown-blocks editor test passed.");
