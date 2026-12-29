@@ -168,7 +168,7 @@ function isNoMistake(document: VirtualDocument, finding: RawFinding, { unclosedB
     const implicitName = code === '-Wimplicit-function-declaration' ? getText(document, range) : '';
     if (/^\w+$/.test(implicitName) && new RegExp(`^#define (\\w+) ${SYSTEM_PREFIX}\\1$[^]*\\bstruct\\s+${implicitName}\\s*[{;]`, 'm').test(document.text)) return true;
     // Code that is not shown may use the outermost names, unless the snippet is a whole program.
-    if (/^-Wunused-(?:(?:but-set-|const-)?variable|but-set-global|local-typedef|function)$/.test(code) && !/\bmain\s*\(/.test(document.text) && (code === '-Wunused-function' || isOutermost(document, range.start))) return true;
+    if (/^-Wunused-(?:(?:but-set-|const-)?variable|but-set-global|local-typedef|function)$/.test(code) && !document.lines.some(({ text, source }) => source && /\bmain\s*\(/.test(text)) && (code === '-Wunused-function' || isOutermost(document, range.start))) return true;
     // An excerpt of a function body may also return in TypeScript, and return or await in Python.
     if (code === '1108') return true;
     if (/^(?:Use of )?"(?:return|yield|await|async)" (?:can be used only|not allowed outside|allowed only)/.test(message) && findFunctionStart(document, range.start.line) === undefined) return true;
@@ -256,7 +256,7 @@ export function classifyFindings(document: VirtualDocument, raw: RawFinding[]): 
     };
     for (const each of raw) {
         const severity = each.severity === 'error' ? 'error' : each.severity === 'warning' || each.isUnnecessary ? 'warning' : undefined;
-        if (!severity || isNoMistake(document, each, context)) continue;
+        if (!severity || document.lines[each.range.start.line]?.isBorrowed || isNoMistake(document, each, context)) continue;
         // An error at the very end, such as a missing brace, may point behind the snippet, but its note points into it.
         const related = each.severity === 'error' ? each.related.find(({ path, range }) => path === undefined && toNotePosition(document, range.start)) : undefined;
         const { line, character } = each.range.start;

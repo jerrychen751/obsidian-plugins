@@ -244,6 +244,95 @@ test('lets a block of C use the names of the standard headers for something else
     assert.deepEqual(readNames('c', '#include <stdio.h>\n#define NULL 0\nstruct tm { int hour; };'), ['', '']);
 });
 
+// The last of several blocks as the server sees it, as showLines does. Lines that only announce a header are left out.
+function showLast(name: string, ...blocks: string[]): string[] {
+    return showLines(buildVirtualDocuments(blocks.map((code) => `\`\`\`${name}\n${code}\n\`\`\``).join('\n'), true).at(-1)!);
+}
+
+test('shows a block of C or C++ what it uses of the blocks above it', () => {
+    const list = 'struct Node {\n  int key;\n};\n// Adds one.\nNode* add(Node* head, int key) {\n  return helper(head);\n}\nint unused = 3;';
+    assert.deepEqual(showLast('cpp', list, 'add(nullptr, 3);'), [
+        '+struct Node {', '+  int key;', '+};', '+// Adds one.', '+Node* add(Node* head, int key) ', '+;', '+void __md_snippet__() {', 'add(nullptr, 3);', '+}',
+    ], 'a function comes with the types in its head, and without its body');
+    assert.deepEqual(showLast('cpp', list, list.replace('helper', 'other'), 'std::cout << 1;'), ['+void __md_snippet__() {', 'std::cout << 1;', '+}']);
+    assert.deepEqual(showLast('cpp', 'struct A { int x; };', 'struct A { int y; };', 'A a;'), ['+struct A { int y; };', '+void __md_snippet__() {', 'A a;', '+}'], 'the nearest version counts');
+    assert.deepEqual(showLast('cpp', 'struct A { int x; };', 'struct A { int y; };\nint f(A a) { return a.y; }'), ['struct A { int y; };', 'int f(A a) { return a.y; }'], 'its own version comes first');
+    assert.deepEqual(showLast('cpp', 'struct A { int x; };\nint read(A a) { return a.x; }', 'struct A { int y; };\nint f() { return read({}); }'), ['+struct A;', '+int read(A a) ', '+;', 'struct A { int y; };', 'int f() { return read({}); }']);
+    assert.deepEqual(showLast('cpp', 'void f(int) {}\nvoid f(char) {}', 'void g() { f(1); }'), ['+void f(int) ', '+;', '+void f(char) ', '+;', 'void g() { f(1); }'], 'all overloads');
+    assert.deepEqual(showLast('cpp', 'constexpr int f() { return 1; }\nauto g() { return 1; }', 'int a[f()] = {g()};').slice(0, 2), ['+constexpr int f() { return 1; }', '+auto g() { return 1; }'], 'callers need these bodies');
+    assert.deepEqual(showLast('cpp', 'struct A { int x; };\nbool operator<(A a, A b) {\n  return a.x < b.x;\n}', 'A a;').slice(0, 5), ['+struct A { int x; };', '+bool operator<(A a, A b) {', '+  return a.x < b.x;', '+}', '+void __md_snippet__() {']);
+    for (const [above, code, reason] of [
+        ['void f() {\n  int local = 1;\n}', 'int x = local;', 'a variable of a function'],
+        ['int main() {}', 'void f() { main(); }', 'a program'],
+        ['int f() { return 1;', 'int x = f();', 'code that is cut off'],
+        ['int size = 1;', 'std::cout << v.size << std::size;', 'a member of something else'],
+        ['#define N 3', 'int f(int N) { return N; }', 'a macro that would replace a parameter'],
+        ['struct A;', 'A* a;', 'a type that is only announced'],
+    ] as const) assert.deepEqual(showLast('cpp', above, code), showLast('cpp', code), reason);
+});
+
+test('keeps the blocks of C and C++ apart, and those below out', () => {
+    const read = (note: string) => buildVirtualDocuments(note, true).map((document) => showLines(document).join('|'));
+    assert.deepEqual(read('```c\nint x;\n```\n```cpp\nint f() { return x; }\n```\n```cuda\nint g() { return f(); }\n```\n```cpp\nint y = g();\n```'), [
+        '+void __md_snippet__() {|int x;|+}', 'int f() { return x; }', '+int f() |+;|int g() { return f(); }', '+void __md_snippet__() {|int y = g();|+}',
+    ], 'CUDA is C++ with more in it');
+    assert.deepEqual(read('```cpp\nint x = f();\n```\n```cpp\nint f() { return 1; }\n```')[0], '+void __md_snippet__() {|int x = f();|+}');
+});
+
+test('leaves the blocks below as they are when a function body changes', () => {
+    const read = (body: string) => buildVirtualDocuments(`\`\`\`cpp\nint f() {\n  ${body}\n}\n\`\`\`\n\`\`\`cpp\nint x = f();\n\`\`\``, true)[1]!.text;
+    assert.equal(read('return 1;'), read('int y = 2;\n  return y;'));
+});
+
+test('brings the headers along that the code from above needs', () => {
+    const readIncludes = (...blocks: string[]) => buildVirtualDocuments(blocks.map((code) => `\`\`\`cpp\n${code}\n\`\`\``).join('\n'), true).at(-1)!.lines.flatMap(({ text }) => /^#include (.*)$/.exec(text)?.[1] ?? []);
+    const user = '#include <cstdio>\nvoid f(A a) {}';
+    assert.deepEqual(readIncludes('#include <vector>\n#include "b.h"\nstruct A { std::vector<int> v; };', user), ['<cstdio>', '<vector>', '"b.h"']);
+    assert.deepEqual(readIncludes('struct A { int x; };', user), ['<cstdio>'], 'a missing #include stays a mistake');
+    assert(readIncludes('struct A { std::vector<int> v; };', user).includes('<vector>'), 'the block above took the headers for granted');
+    assert.deepEqual(showLast('cpp', 'struct A { int x; };', '#ifdef B\n#include <list>\n#endif\nvoid f(A a) {}'), ['#ifdef B', '#include <list>', '#endif', '+struct A { int x; };', 'void f(A a) {}']);
+});
+
+test('knows how C names things in the blocks above', () => {
+    assert.deepEqual(showLast('c', 'struct node { int x; };\nint node = 3;', 'struct node n;'), ['+struct node { int x; };', '+void __md_snippet__() {', 'struct node n;', '+}'], 'the name of a struct is apart from others');
+    assert.deepEqual(showLast('c', 'typedef struct { int x; } point;\nenum { RED, GREEN };\n#define MAX(a, b) a\nint (*apply)(int);', 'point p = {MAX(GREEN, 1)};\napply(p.x);').slice(0, 4), [
+        '+typedef struct { int x; } point;', '+enum { RED, GREEN };', '+int (*apply)(int);', '+void __md_snippet__() {',
+    ]);
+    assert.deepEqual(showLast('c', 'int *p = malloc(4);', 'free(p);'), ['+int *p ', '+;', '+void __md_snippet__() {', 'free(p);', '+}'], 'a call has no place outside of a function');
+    const { text } = buildVirtualDocuments('```c\nint read(int x) { return x; }\n```\n```c\nint y = read(1);\n```', true)[1]!;
+    assert.match(text, /^#define read __system_read\n[^]*^#undef read\n[^]*^int read\(int x\) $/m, 'a header has a function of the same name');
+});
+
+test('goes on with a class whose members a block uses without an object', () => {
+    const tree = 'class Tree {\n  Node* root = nullptr;\npublic:\n  int size() const {\n    return 1;\n  }\n  void clear() {\n  }\n};';
+    assert.deepEqual(showLast('cpp', 'struct Node { int key; };', tree, '#include <vector>\nvoid clear() {\n  root = nullptr;\n}'), [
+        '#include <vector>', '+struct Node { int key; };', '+class Tree {', '+  Node* root = nullptr;', '+public:', '+  int size() const ', '+;', '+public:', 'void clear() {', '  root = nullptr;', '}', '+};',
+    ], 'without the members that the block defines itself');
+    assert.deepEqual(showLast('cpp', tree, 'if (root) clear();').slice(-5), ['+public:', '+void __md_snippet__() {', 'if (root) clear();', '+}', '+};']);
+    const isOpen = (above: string, code: string) => showLast('cpp', above, code).at(-1) === '+};';
+    assert(isOpen('template <typename T>\nclass Box {\n  T value;\n};', 'T get() const { return value; }'));
+    assert(isOpen('struct Box {\n  int value;\n  int get() { return value; }\n};', 'void set(int x) { value = x; }'));
+    for (const [above, code, reason] of [
+        [tree, 'int f(Node* root) { return root->key; }', 'a parameter'],
+        [tree, 'int f(Tree& tree) { return tree.size() + root; }', 'code that names the class is outside of it'],
+        [tree, 'int main() { return size(); }', 'a whole program'],
+        [tree, 'int f() { return missing; }', 'an unknown name'],
+        ['struct Node {\n  Node* next;\n};', 'bool f() { return next; }', 'a plain record'],
+        [tree, 'int f() { return size();', 'code that is cut off'],
+    ] as const) assert(!isOpen(above, code), reason);
+});
+
+test('says nothing in a block about the code from the blocks above it', () => {
+    const [, document] = buildVirtualDocuments('```cpp\nint main() {}\nstruct A { int x; };\n```\n```cpp\nstatic int f(A a) { return a.x; }\n```', true);
+    const at = document!.lines.findIndex(({ isBorrowed }) => isBorrowed);
+    const own = document!.lines.findIndex(({ source }) => source);
+    assert.equal(document!.lines[at]!.text, 'struct A { int x; };');
+    const related = [{ message: 'Note', range: report('', own, 0, 6).range }];
+    assert.deepEqual(classifyFindings(document!, [report('a', at, 0, 6), report('b', at, 0, 6, { related })]), [], 'also when a note points into the block');
+    assert.deepEqual(classifyFindings(document!, [report('-Wunused-function', own, 11, 12, { severity: 'warning' })]), [], 'the main function above makes no program of the block');
+    assert.equal(classifyFindings(document!, [report('a', own, 0, 6)]).length, 1);
+});
+
 test('joins the Python blocks of a note, or keeps them apart', () => {
     const note = '```python\nx = 1\n```\n```js\nx\n```\n```py\nprint(x)\n```';
     assert.deepEqual(buildVirtualDocuments(note, true).map(({ language, text }) => [language, text]), [['javascript', 'x'], ['python', 'x = 1\n...\nprint(x)']]);

@@ -320,7 +320,7 @@ test('checks the Python below code that would end the program', async () => {
     }
 });
 
-test('keeps blocks apart, except those in Python', async () => {
+test('keeps blocks of JavaScript and whole programs apart, and joins those in Python', async () => {
     const { findings } = await harness.check([
         '```js', 'const limit = 1;', 'console.log(limit);', '```',
         '```js', 'const limit = 2;', 'console.log(limit);', '```',
@@ -331,6 +331,71 @@ test('keeps blocks apart, except those in Python', async () => {
         '```python', 'print(Solution.size, missing)', '```',
     ].join('\n'), 'apart.md');
     assert.deepEqual(findings.map(({ code, range }) => [code, range.start.line]), [['reportUndefinedVariable', 25]]);
+});
+
+// Checks a note with these blocks, and returns the lines that have a finding.
+async function readMistakes(name: string, blocks: string[]): Promise<string[]> {
+    const text = blocks.map((code) => `\`\`\`${name}\n${code}\n\`\`\``).join('\n');
+    // In a file that is open already, clangd first answers with the headers of the code before.
+    const { note, findings } = await harness.check(text, `${text}.md`);
+    const lines = note.text.split('\n');
+    return [...new Set(findings.map(({ range }) => lines[range.start.line]!.trim()))];
+}
+
+test('has no findings for blocks of C and C++ that go on with the code above them', async () => {
+    const notes: [string, ...string[]][] = [
+        ['cpp',
+            'struct Node {\n  int key;\n  Node* left = nullptr;\n};\nclass Tree {\n  Node* root = nullptr;\n  int size_ = 0;\npublic:\n  Tree() : root(nullptr) {}\n  ~Tree() { clear(); }\n  void clear() {\n    root = nullptr;\n  }\n  int size() const { return size_; }\n};',
+            'void insert(int key) {\n  if (!root) root = make(key);\n  ++size_;\n}\nNode* make(int key) { return new Node{key}; }',
+            'bool empty() const {\n  return size() == 0 && !root;\n}',
+            'if (root) {\n  insert(root->key);\n}',
+            '#include <stdexcept>\nNode* min() {\n  if (empty()) throw std::out_of_range("empty");\n  Node* curr = this->root;\n  while (curr->left) curr = curr->left;\n  return curr;\n}'],
+        ['cpp',
+            'template <typename T>\nclass Stack {\npublic:\n  std::vector<T> items;\n  bool empty() const {\n    return items.empty();\n  }\n};',
+            '#include <stdexcept>\nT pop() {\n  if (empty()) throw std::out_of_range("empty");\n  T top = items.back();\n  items.pop_back();\n  return top;\n}',
+            'Stack<int> s;\nstd::cout << s.empty();'],
+        ['cpp',
+            '#include <iostream>\n#include <string>\nstruct Point {\n  int x, y;\n};\nstd::ostream& operator<<(std::ostream& out, const Point& p) {\n  return out << p.x;\n}\nenum class Color { Red };\nusing Text = std::string;\nnamespace geo {\ninline int side = 3;\n}\ntemplate <typename T>\nconcept Small = sizeof(T) < 9;\ntemplate <Small T>\nT add(T a, T b) {\n  return a + b;\n}\nText add(Text a, int b) {\n  return a + std::to_string(b);\n}\nconstexpr int square(int x) { return x * x; }\nauto half(double x) { return x / 2; }\nauto twice = [](int x) { return 2 * x; };\nPoint origin{0, 0};\nauto [ox, oy] = origin;\nint (*apply)(int) = nullptr;',
+            '#include <iostream>\nPoint p{1, add(1, 2)};\nColor c = Color::Red;\nint board[square(3)] = {};\nstd::cout << p << origin << add(Text("a"), 1) << geo::side << half(3) * 2 << twice(4) << ox + oy << apply(3) << board[0] << (c == Color::Red);'],
+        ['cpp',
+            'struct Node {\n  int data;\n};\nint read(Node* n) {\n  return n->data;\n}',
+            'struct Node {\n  int key;\n  Node* next;\n};',
+            'Node n{1, nullptr};\nn.key = read(&n);',
+            'struct Node {\n  int value;\n};\nint total(Node* n) {\n  return n->value + read(n);\n}',
+            'Node last{3};\nlast.value = total(&last);'],
+        ['cpp', 'struct B;\nstruct A {\n  B* b;\n};\nstruct B {\n  A* a;\n};', 'A a{nullptr};\nB b{&a};\na.b = &b;'],
+        ['cpp', '#define N 10\nint size = 4;', 'struct A {\n  int N;\n  int size;\n};\nint f(int size) {\n  A a{size, 1};\n  return a.N + a.size;\n}', 'int a[N];\na[0] = size;\nstd::cout << a[0];'],
+        ['c',
+            '#define SIZE 4\n#define MAX(a, b) ((a) > (b) ? (a) : (b))\ntypedef enum { RED, GREEN } color;\nstruct node {\n  int data;\n  struct node *next;\n};\ntypedef struct node node_t;\nunion value { int i; float f; };\ntypedef int (*compare)(const void *, const void *);\nint *grid = malloc(4);\nint table[SIZE] = {1, 2};\nstatic int twice(int x) {\n  return 2 * x;\n}\nint by_size(const void *a, const void *b) {\n  return *(const int *)a - *(const int *)b;\n}',
+            'int row[SIZE];\nrow[0] = MAX(twice(3), GREEN);\nnode_t n = {1, NULL};\nstruct node m = {2, &n};\nunion value v = {.i = m.data};\ncompare how = by_size;\nqsort(table, SIZE, sizeof(int), how);\ngrid[0] = v.i;\ncolor c = RED;\nprintf("%d %d %d", c, row[0], grid[0]);',
+            '#include <stdio.h>\nint main(void) {\n  node_t n = {twice(1), NULL};\n  printf("%d", n.data);\n  return 0;\n}'],
+        ['c', 'struct stat {\n  int size;\n};\nint read(struct stat *s) {\n  return s->size;\n}', 'struct stat s = {3};\nprintf("%d", read(&s));'],
+        ['c', 'int *make(int n) {\n  return malloc(n);\n}\nint *mine = make(3);', 'int *make(int n) {\n  return calloc(n, 4);\n}\nint main(void) {\n  int *mine = make(4);\n  free(mine);\n}', 'mine[0] = 3;\nfree(mine);'],
+    ];
+    for (const [name, ...blocks] of notes) assert.deepEqual(await readMistakes(name, blocks), [], blocks[0]);
+});
+
+test('still finds the mistakes in blocks that go on with the code above them', async () => {
+    const list = 'struct Node {\n  int key;\n  Node* next;\n};';
+    const tree = 'class Tree {\npublic:\n  int* root = nullptr;\n  int size() { return 1; }\n};';
+    const mistakes: [string, string[], string[]][] = [
+        ['cpp', [list, 'Nodee* n = nullptr;', 'Node n{};\nn.nxt = nullptr;'], ['Nodee* n = nullptr;', 'n.nxt = nullptr;']],
+        ['cpp', [list, 'bool f(Node* n) { return next == n; }'], ['bool f(Node* n) { return next == n; }']],
+        ['cpp', [tree, 'int f() {\n  return size() + *root\n    + *roott;\n}'], ['+ *roott;']],
+        ['cpp', ['int twice(int x) {\n  return 2 * x;\n}', 'twice("a");\ntwice(1);\ntwise(1);'], ['twice("a");', 'twise(1);']],
+        ['cpp', ['late(1);', 'void late(int) {}'], ['late(1);']],
+        ['cpp', ['Missing make(int x);\nint good = 1;', 'std::cout << good;\nmake(1);'], ['Missing make(int x);']],
+        ['cpp', ['#include <string>\nstruct A {\n  std::string s;\n};', '#include <string>\nA a;\nstd::vector<int> v;'], ['std::vector<int> v;']],
+        ['c', ['int arr[3] = {1, 2, 3};', 'int other[3] = {4, 5, 6};\narr[0] = 1;\narr = other;'], ['arr = other;']],
+        ['c', ['int twice(int x) {\n  return 2 * x;\n}', 'int y = twise(2);\nint z = twice("a");'], ['int y = twise(2);', 'int z = twice("a");']],
+    ];
+    for (const [name, blocks, lines] of mistakes) assert.deepEqual(await readMistakes(name, blocks), lines, blocks.join('\n'));
+});
+
+test('shows on a card what a block above says about a name', async () => {
+    const { note } = await harness.check('```cpp\n// Adds one.\nint increment(int x) {\n  return x + 1;\n}\n```\n```cpp\nint y = increment(1);\n```', 'above.md');
+    const hover = await retryUntil(() => harness.service.readHover(note, { line: 7, character: 10 }), (found) => /Adds one/.test(found?.markdown ?? ''));
+    assert.match(hover?.markdown ?? '', /Adds one\.[^]*int increment\(int x\)/);
 });
 
 test('finds definitions in the note and in headers', async () => {

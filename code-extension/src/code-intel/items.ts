@@ -41,6 +41,8 @@ export interface Item {
     code: string;
     // The names that it declares, and possibly a few more.
     names: string[];
+    // The names that code below it can use. In C, those of a struct, union, or enum are apart from all others and start with "struct ".
+    declared: string[];
     // Line numbers within the block. The end is exclusive.
     from: number;
     to: number;
@@ -74,7 +76,29 @@ function classifyPart(part: string, blanked: string, language: SnippetLanguage):
     return declaration.test(part) ? 'declaration' : 'statement';
 }
 
-function classifyCode(blanked: string, language: SnippetLanguage): Pick<Item, 'kind' | 'names'> {
+// Finds the names that a part gives to code below it. The part has nothing inside of its brackets, which only the whole code has.
+function findDeclared(partText: string, blanked: string, language: SnippetLanguage): string[] {
+    const part = partText.replace(/\brequires ?\(\) ?/, '');
+    const alias = /^using (\w+) ?=|^using [\w:]+::(\w+)$|^(?:template )?concept (\w+)|^(?:inline )?namespace (\w+) ?\{/.exec(part);
+    if (alias) return alias.slice(1).filter((name) => name !== undefined);
+    // "struct P;" only announces a type, and these words start a statement.
+    if (/^(?:struct|class|union|enum)(?: class)? \w+$|^(?:return|else|delete|new|goto|case|throw|using|friend|co_return|co_await|co_yield)\b/.test(part)) return [];
+
+    const type = /^(?:\w+ )*?(?:struct|class|union|enum)(?: class| struct)?(?: (\w+))?(?: final)?(?: ?:(?!:)[^{}]*)? ?\{\}(.*)$/.exec(part);
+    const constants = /^(?:typedef )?enum\b(?! class| struct)/.test(part) ? (/\benum\b[^{;]*\{([^}]*)/.exec(blanked)?.[1] ?? '').split(',').flatMap((constant) => /[A-Za-z_]\w*/.exec(constant)?.[0] ?? []) : [];
+    const tag = type?.[1] === undefined ? [] : [language === 'c' ? `struct ${type[1]}` : type[1]];
+    // The names in "int (*compare)(int)" and "auto [a, b]" are inside of brackets.
+    const pointer = /^[\w:*& ]+ ?\(\) ?(?:\(\)|\[\])/.test(part) ? /\(\s*[*&]+\s*(?:const\s+)?(\w+)/.exec(blanked)?.[1] : undefined;
+    if (pointer !== undefined) return [pointer];
+    if (/^(?:const )?auto ?&* ?\[\]/.test(part)) return /\[([^\]]*)\]/.exec(blanked)?.[1]?.match(/\w+/g) ?? [];
+    // The first name behind a type, and what follows it. Only a variable can have others behind a comma.
+    const [, name, next = '', rest = ''] = /^(?:\w+(?:::\w+)*(?: ?[*&]+ ?| ))+([A-Za-z_]\w*) ?(\(\)|\[\]|\{\}|[,=]|:(?!:)|$)(.*)$/.exec(part) ?? [];
+    const others = type ? type[2] ?? '' : next === '()' || name === undefined ? '' : `${next}${rest}`.replace(/^[^,]*/, '');
+    const variables = others.split(',').flatMap((each) => /^[\s*&]*(?:const )?([A-Za-z_]\w*)/.exec(each)?.[1] ?? []);
+    return [...tag, ...constants, ...(type || name === undefined ? [] : [name]), ...variables];
+}
+
+function classifyCode(blanked: string, language: SnippetLanguage): Pick<Item, 'kind' | 'names' | 'declared'> {
     // Empties every bracket pair, and adds the closing ones that a cut-off snippet lacks.
     let collapsed = '';
     const open: string[] = [];
@@ -101,7 +125,7 @@ function classifyCode(blanked: string, language: SnippetLanguage): Pick<Item, 'k
     const kinds = parts.map((part) => classifyPart(part, blanked, language));
     // The names of these are inside of brackets.
     const names = /\b(?:enum|typedef)\b|\bauto\s*(?:&+\s*)?\[|\(\s*\*/.test(blanked) ? blanked.match(/\w+/g) : parts.flatMap((part) => part.match(/[A-Za-z_]\w*(?= ?(?:[=,[({]|:(?!:)|$))/g) ?? []);
-    return { kind: ITEM_KINDS.find((kind) => kinds.includes(kind)) ?? 'declaration', names: names ?? [] };
+    return { kind: ITEM_KINDS.find((kind) => kinds.includes(kind)) ?? 'declaration', names: names ?? [], declared: parts.flatMap((part) => findDeclared(part, blanked, language)) };
 }
 
 // Cuts a block into whole-line pieces. Comments go with the code below them.
@@ -110,7 +134,7 @@ export function splitItems(lines: string[], language: SnippetLanguage): Item[] {
     // Where the code of the next item starts, after its comments.
     let start: number | undefined;
     let depth = 0;
-    const push = (item: Pick<Item, 'kind' | 'names'>, code: string, to: number) => {
+    const push = (item: Pick<Item, 'kind' | 'names' | 'declared'>, code: string, to: number) => {
         items.push({ ...item, code, from: items.at(-1)?.to ?? 0, to });
         start = undefined;
         depth = 0;
@@ -130,13 +154,13 @@ export function splitItems(lines: string[], language: SnippetLanguage): Item[] {
             const inner = splitItems(lines.slice(from + 1, i).map((each) => (/^\s*#\s*(?:if|endif)/.test(each) ? '' : each)), language);
             const code = lines.slice(from, i + 1).join('\n');
             const kind = ITEM_KINDS.find((each) => inner.some((item) => item.kind === each));
-            push({ kind: kind ?? 'directive', names: inner.flatMap(({ names }) => names) }, code, i + 1);
+            push({ kind: kind ?? 'directive', names: inner.flatMap(({ names }) => names), declared: inner.flatMap(({ declared }) => declared) }, code, i + 1);
             continue;
         }
         if (directive) {
             while (/\\\s*$/.test(lines[i] ?? '') && i + 1 < lines.length) i++;
             // A pragma such as "#pragma unroll" belongs to the loop below it.
-            if (directive !== 'pragma') push({ kind: directive === 'include' ? 'top' : 'directive', names: [name] }, lines.slice(from, i + 1).join('\n'), i + 1);
+            if (directive !== 'pragma') push({ kind: directive === 'include' ? 'top' : 'directive', names: [name], declared: directive === 'define' ? [name] : [] }, lines.slice(from, i + 1).join('\n'), i + 1);
             continue;
         }
         start ??= i;

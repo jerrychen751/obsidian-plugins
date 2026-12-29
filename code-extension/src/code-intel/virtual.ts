@@ -1,5 +1,6 @@
+import { type BorrowedCode, borrowCode, hasInclude, type NativeCode, readNativeCode } from './earlier';
 import { type CodeBlock, findCodeBlocks, type SnippetExtension, type SnippetLanguage, type SourceLine } from './fences';
-import { blankElseBranches, blankLiterals, countOpenBrackets, DEVICE_VARIABLES, type Item, type ItemKind, splitItems } from './items';
+import { blankLiterals, countOpenBrackets, DEVICE_VARIABLES, type Item, type ItemKind } from './items';
 
 export interface Position {
     line: number;
@@ -17,6 +18,8 @@ interface VirtualLine {
     source?: { block: number; line: number; character: number };
     // How many characters were added in front of the code.
     addedLength?: number;
+    // It comes from a block above, where its own mistakes are shown.
+    isBorrowed?: boolean;
 }
 
 // The file that a language server sees in place of one block, or of all Python blocks of a note.
@@ -39,14 +42,12 @@ const OPTIONAL_HEADERS_C = new Set(['arpa/inet.h', 'dirent.h', 'netdb.h', 'poll.
 const HEADERS_CPP = ['algorithm', 'any', 'array', 'atomic', 'barrier', 'bit', 'bitset', 'cassert', 'cctype', 'cerrno', 'cfloat', 'charconv', 'chrono', 'climits', 'cmath', 'compare', 'complex', 'concepts', 'condition_variable', 'coroutine', 'csignal', 'cstdarg', 'cstddef', 'cstdint', 'cstdio', 'cstdlib', 'cstring', 'ctime', 'deque', 'exception', 'expected', 'filesystem', 'format', 'fstream', 'functional', 'future', 'initializer_list', 'iomanip', 'iostream', 'iterator', 'latch', 'limits', 'list', 'map', 'memory', 'mutex', 'new', 'numbers', 'numeric', 'optional', 'print', 'queue', 'random', 'ranges', 'ratio', 'regex', 'semaphore', 'set', 'shared_mutex', 'source_location', 'span', 'sstream', 'stack', 'stdexcept', 'string', 'string_view', 'system_error', 'thread', 'tuple', 'type_traits', 'typeinfo', 'unordered_map', 'unordered_set', 'utility', 'variant', 'vector'];
 const OPTIONAL_HEADERS_CPP = new Set(['expected', 'print']);
 
-function wrapCode(lines: VirtualLine[], blanked: string, language: SnippetLanguage): { lines: VirtualLine[]; wrapperStart?: number } {
-    const blankedLines = blankElseBranches(blanked.split('\n'));
+function wrapCode(lines: VirtualLine[], { language, blankedLines, items }: NativeCode, borrowedItems: Item[]): { lines: VirtualLine[]; wrapperStart?: number } {
     const depth = countOpenBrackets(blankedLines.join('\n').replace(/^[ \t]*#(?:\\\n|[^\n])*/gm, ''));
     // More closing than opening brackets means a cut-off end of something, which no wrapper can complete.
     if (depth < 0) return { lines };
 
-    const items = splitItems(blankedLines, language);
-    const deviceFunctions = new Set(items.filter(({ code }) => /\b__device__\b/.test(code) && !/\b__host__\b/.test(code)).flatMap(({ names }) => names));
+    const deviceFunctions = new Set([...borrowedItems, ...items].filter(({ code }) => /\b__device__\b/.test(code) && !/\b__host__\b/.test(code)).flatMap(({ names }) => names));
     const isDeviceCall = (code: string) => [...code.matchAll(/\b(\w+)\s*\(/g)].some(([, name = '']) => deviceFunctions.has(name));
     // Outside a function, only host code can give a variable its value.
     for (const item of items) if (item.kind === 'declaration' && isDeviceCall(item.code)) item.kind = 'statement';
@@ -126,12 +127,32 @@ function findPlainNames(blanked: string, language: SnippetLanguage): string[] {
     return [...members, ...macros];
 }
 
-function buildNativeDocument(block: CodeBlock): VirtualDocument {
+// Puts what the block uses of the blocks above it behind the #include lines at its start.
+function addBorrowedCode({ lines, wrapperStart }: ReturnType<typeof wrapCode>, borrowed: BorrowedCode): ReturnType<typeof wrapCode> {
+    if (borrowed.lines.length === 0) return { lines, wrapperStart };
+    const outsideCount = wrapperStart === undefined ? lines.length : wrapperStart - 1;
+    let at = blankLiterals(lines.slice(0, outsideCount).map(({ text }) => text).join('\n')).split('\n').findLastIndex((text) => /^\s*#\s*include\b/.test(text)) + 1;
+    // An #include can stand in a conditional.
+    while (at > 0 && at < outsideCount && /^\s*(?:#\s*endif\b.*)?$/.test(lines[at]?.text ?? '')) at++;
+    return {
+        lines: [
+            ...lines.slice(0, at),
+            ...borrowed.lines.map((text) => ({ text, isBorrowed: true })),
+            ...lines.slice(at),
+            ...(borrowed.isInClass ? [{ text: '};' }] : []),
+        ],
+        wrapperStart: wrapperStart && wrapperStart + borrowed.lines.length,
+    };
+}
+
+function buildNativeDocument(block: CodeBlock, own: NativeCode, earlier: NativeCode[]): VirtualDocument {
     const { language, lines } = block;
-    const blanked = blankLiterals(lines.map(({ text }) => text).join('\n'));
-    const wrapped = wrapCode(toVirtualLines(lines, 0), blanked, language);
+    const borrowed = borrowCode(own, earlier);
+    const ownBlanked = blankLiterals(lines.map(({ text }) => text).join('\n'));
+    const blanked = `${borrowed.blanked}\n${ownBlanked}`;
+    const wrapped = addBorrowedCode(wrapCode(toVirtualLines(lines, 0), own, borrowed.items), borrowed);
     const added: string[] = [];
-    if (!/^[ \t]*(?:#\s*include\b|import\s)/m.test(blanked)) {
+    if (!hasInclude(ownBlanked) || borrowed.needsHeaders) {
         // Next to those of CUDA, the C++ headers make a check three times as slow.
         const needsCpp = language === 'cpp' || (language === 'cuda' && /\bstd\b/.test(blanked));
         // The headers are not in the snippet, so it may use their names for something else. C++ has most of them in a namespace.
@@ -197,8 +218,16 @@ function joinObjects(lines: VirtualLine[]): VirtualLine[] {
 export function buildVirtualDocuments(note: string, isPythonJoined: boolean): VirtualDocument[] {
     const blocks = findCodeBlocks(note);
     const python = blocks.filter(({ language }) => language === 'python');
+    const nativeBlocks: NativeCode[] = [];
     const documents = blocks.filter(({ language }) => language !== 'python').map((block) => {
-        if (block.language === 'cuda' || block.language === 'cpp' || block.language === 'c') return buildNativeDocument(block);
+        const { language } = block;
+        if (language === 'cuda' || language === 'cpp' || language === 'c') {
+            const own = readNativeCode(block.lines.map(({ text }) => text), language);
+            // CUDA is C++ with more in it.
+            const earlier = nativeBlocks.filter((other) => other.language === language || (language === 'cuda' && other.language === 'cpp'));
+            nativeBlocks.push(own);
+            return buildNativeDocument(block, own, earlier);
+        }
         return createDocument(block, joinObjects(toVirtualLines(block.lines, 0)));
     });
     const [first, ...others] = python;
