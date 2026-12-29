@@ -1,4 +1,5 @@
-import { blankLiterals, countOpenBrackets, isOutermost, type Position, type Range, toNotePosition, toNoteRange, SYSTEM_PREFIX, type VirtualDocument, WRAPPER_NAME } from './virtual';
+import { blankLiterals, countOpenBrackets } from './items';
+import { isOutermost, type Position, type Range, toNotePosition, toNoteRange, SYSTEM_PREFIX, type VirtualDocument, WRAPPER_NAME } from './virtual';
 
 export interface RelatedLocation {
     message: string;
