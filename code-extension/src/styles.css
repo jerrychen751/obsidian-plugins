@@ -444,11 +444,23 @@
 
 /* File name, line numbers, icon buttons and output area. */
 
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *) {
+  padding-block-start: 40px;
+}
+
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *):has(> .code-extension-title) {
+  padding-block-start: var(--size-4-2);
+}
+
 .markdown-rendered pre > .code-extension-title {
-  margin: -0.2em 0 0.7em;
+  display: flex;
+  align-items: center;
+  min-block-size: 24px;
+  margin: 0 0 var(--size-4-2);
+  padding-inline-end: 64px;
   color: var(--ce-muted);
   font-family: var(--font-interface);
-  font-size: 0.78em;
+  font-size: var(--font-ui-smaller);
   line-height: 1.4;
   user-select: none;
 }
@@ -484,30 +496,81 @@ button.code-extension-run:hover {
 }
 
 /* Run takes the top right corner in both views, and Obsidian's copy control moves one place to the left. */
-.markdown-rendered pre > button.code-extension-run {
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *) > button.code-extension-run {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: var(--size-4-2);
+  inset-inline-end: var(--size-4-2);
+  width: 24px;
+  height: 24px;
 }
 
-.markdown-rendered pre:not(:hover):not(:focus-within) > button.code-extension-run {
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *):not(:hover):not(:focus-within) > button.code-extension-run {
   opacity: 0;
   pointer-events: none;
 }
 
-.markdown-rendered pre:has(> .code-extension-run) > button.copy-code-button {
-  inset-inline-end: 24px;
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *) > button.copy-code-button {
+  top: var(--size-4-2);
+  inset-inline-end: var(--size-4-2);
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+  line-height: 0;
+}
+
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *) > button.copy-code-button .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.markdown-rendered pre:not(.code-extension-saved-output, .code-extension-output *):has(> .code-extension-run) > button.copy-code-button {
+  inset-inline-end: 36px;
+}
+
+/* Reserve a header band on the opening fence line so the language/copy flair and Run button sit above the first line of code. */
+.markdown-source-view.mod-cm6 .cm-line.HyperMD-codeblock.HyperMD-codeblock-begin {
+  min-block-size: 40px;
+  padding-block: var(--size-4-2);
+}
+
+.markdown-source-view.mod-cm6 .cm-line.HyperMD-codeblock.HyperMD-codeblock-begin:has(.code-extension-run) {
+  padding-inline-end: 40px;
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock-begin button.code-extension-run {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: var(--size-4-2);
+  inset-inline-end: var(--size-4-2);
   z-index: 1;
+  width: 24px;
+  height: 24px;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-begin .code-block-flair {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  top: var(--size-4-2);
+  inset-inline-end: var(--size-4-2);
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: var(--size-4-1) var(--size-4-2);
+  line-height: 1.2;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-begin .code-block-flair:has(svg) {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.markdown-source-view.mod-cm6 .HyperMD-codeblock-begin .code-block-flair .svg-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .markdown-source-view.mod-cm6 .HyperMD-codeblock-begin:has(.code-extension-run) .code-block-flair {
-  right: 32px;
+  inset-inline-end: 36px;
 }
 
 /* Live preview labels a block with its language. A click on the label copies the block, so hovering swaps the word for a copy icon. */

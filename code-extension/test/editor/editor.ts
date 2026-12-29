@@ -93,8 +93,13 @@ const readCard = () => page.evaluate(() => {
 const readPlace = (notePath: string, word: string, letterCount?: number): Promise<{ x: number; y: number }> => page.evaluate(([note, text, count]: [string, string, number | undefined]) => {
   const view = window.editors.get(note)!;
   const at = view.state.doc.toString().indexOf(text);
-  const { left, top, bottom } = view.coordsAtPos(at + (count ?? 1))!;
-  return { x: left + (count === undefined ? 2 : -2), y: (top + bottom) / 2 };
+  const pos = at + (count ?? 1);
+  let coords = view.coordsAtPos(pos)!;
+  if (coords.bottom > window.innerHeight - 20 || coords.top < 20) {
+    view.scrollDOM.scrollTop += coords.top - window.innerHeight / 2;
+    coords = view.coordsAtPos(pos)!;
+  }
+  return { x: coords.left + (count === undefined ? 2 : -2), y: (coords.top + coords.bottom) / 2 };
 }, [notePath, word, letterCount]);
 
 async function hover(notePath: string, word: string, pattern: RegExp, letterCount?: number) {
@@ -117,6 +122,340 @@ const readColors = (): Promise<string[]> => page.evaluate(() => [...window.edito
   const { color, fontWeight, fontStyle, textDecorationLine } = getComputedStyle(token);
   return [token.textContent, color, fontWeight, fontStyle, textDecorationLine].join(" ");
 }));
+
+async function verifyCodeBlockHeaders(): Promise<void> {
+  const longComment = "# We assume that some node may not show up in graph if it is not a dependency of any other node";
+  const livePreviewDoc = [
+    "Topological sort note.",
+    "",
+    "```python",
+    longComment,
+    "def topological_sort_no_cycle(graph: dict[int, list[int]], n: int) -> list[int]:",
+    "    sequence = []",
+    "    return sequence",
+    "```",
+    "",
+    "```",
+    "Plain fenced block line extending across the top right corner of the box to check SVG flair",
+    "```",
+    "",
+    "```json",
+    '{"note": "a long first line value in a non-runnable block to verify flair clearance"}',
+    "```",
+    "",
+    '```python title="very_long_filename_to_check_right_padding_wrap_against_run_button_in_narrow_view.py"',
+    "x = 1",
+    "```",
+    "",
+    "- ```python",
+    "  y = 2",
+    "  ```",
+    "",
+    "> ```python",
+    "> z = 3",
+    "> ```",
+  ].join("\n");
+
+  const readingBlocks = [
+    {
+      language: "python",
+      code: `${longComment}\ndef topological_sort_no_cycle(graph: dict[int, list[int]], n: int) -> list[int]:\n    return []`,
+    },
+    {
+      language: "python",
+      title: "topological_sort.py",
+      code: `${longComment}\ndef dfs(node: int) -> None:\n    pass`,
+    },
+    {
+      language: "json",
+      code: '{"note": "a long first line value in reading view without a run button"}',
+    },
+    {
+      language: "output",
+      code: "[0, 1, 2]",
+    },
+  ];
+
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(
+      ([name, doc, blocks]: [string, string, typeof readingBlocks]) => {
+        document.body.className = `theme-${name} mod-macos`;
+        document.querySelector("#header-test-root")?.remove();
+        const root = document.createElement("div");
+        root.id = "header-test-root";
+        root.style.cssText = "position:fixed;inset:0;z-index:9999;display:flex;gap:24px;padding:24px;overflow:auto;background:var(--background-primary);";
+
+        const liveHost = document.createElement("div");
+        liveHost.className = "markdown-source-view cm-s-obsidian mod-cm6 is-live-preview";
+        liveHost.id = "header-live";
+        liveHost.style.cssText = "width:760px;flex:none;";
+
+        const numberedHost = document.createElement("div");
+        numberedHost.className = "markdown-source-view cm-s-obsidian mod-cm6 is-live-preview";
+        numberedHost.id = "header-numbered";
+        numberedHost.style.cssText = "width:760px;flex:none;display:none;";
+
+        const readingHost = document.createElement("div");
+        readingHost.id = "header-reading";
+        readingHost.style.cssText = "width:600px;flex:none;";
+
+        root.append(liveHost, numberedHost, readingHost);
+        document.body.appendChild(root);
+
+        window.createHeaderPreview(liveHost, doc, "header-live.md");
+        window.createHeaderPreview(numberedHost, doc, "header-numbered.md", { showLineNumbers: true });
+        window.createReadingPreview(readingHost, blocks);
+      },
+      [theme, livePreviewDoc, readingBlocks],
+    );
+
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+    // 1. Live Preview default state (cursor at line 0, outside every code block).
+    const liveMetrics = await page.evaluate(() => {
+      const readBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      const lines = [...document.querySelectorAll("#header-live .cm-line")];
+      const begins = lines.map((el, i) => ({ el, i })).filter(({ el }) => el.classList.contains("HyperMD-codeblock-begin"));
+      return begins.map(({ el, i }) => {
+        const flair = el.querySelector(".code-block-flair");
+        const run = el.querySelector("button.code-extension-run");
+        const firstCode = lines[i + 1]!;
+        return {
+          begin: readBox(el),
+          firstCode: readBox(firstCode),
+          flair: flair ? { ...readBox(flair), hasSvg: Boolean(flair.querySelector("svg")) } : null,
+          run: run ? readBox(run) : null,
+        };
+      });
+    });
+
+    assert.equal(liveMetrics.length, 6, `${theme}: all 6 Live Preview blocks rendered`);
+
+    const pyBlock = liveMetrics[0]!;
+    assert(pyBlock.flair && pyBlock.run, `${theme}: Python block shows flair and run button`);
+    assert(pyBlock.flair.top >= pyBlock.begin.top, `${theme}: Python flair stays inside header top`);
+    assert(pyBlock.run.top >= pyBlock.begin.top, `${theme}: Python run stays inside header top`);
+    assert(pyBlock.firstCode.top - pyBlock.flair.bottom >= 4, `${theme}: Python flair clears first code line (${pyBlock.firstCode.top - pyBlock.flair.bottom}px)`);
+    assert(pyBlock.firstCode.top - pyBlock.run.bottom >= 4, `${theme}: Python run clears first code line (${pyBlock.firstCode.top - pyBlock.run.bottom}px)`);
+    assert(pyBlock.run.left - pyBlock.flair.right >= 2, `${theme}: Python flair and run do not overlap horizontally (${pyBlock.run.left - pyBlock.flair.right}px)`);
+    const pyFlairMid = (pyBlock.flair.top + pyBlock.flair.bottom) / 2;
+    const pyRunMid = (pyBlock.run.top + pyBlock.run.bottom) / 2;
+    assert(Math.abs(pyFlairMid - pyRunMid) <= 1, `${theme}: Python flair and run align vertically (diff ${Math.abs(pyFlairMid - pyRunMid).toFixed(2)}px)`);
+
+    const svgBlock = liveMetrics[1]!;
+    assert(svgBlock.flair && svgBlock.flair.hasSvg, `${theme}: no-language block renders SVG flair`);
+    assert(Math.abs(svgBlock.flair.width - 24) <= 1 && Math.abs(svgBlock.flair.height - 24) <= 1, `${theme}: SVG flair is 24x24 (${svgBlock.flair.width}x${svgBlock.flair.height})`);
+    assert(svgBlock.firstCode.top - svgBlock.flair.bottom >= 4, `${theme}: SVG flair clears first code line`);
+
+    const jsonBlock = liveMetrics[2]!;
+    assert(jsonBlock.flair && !jsonBlock.run, `${theme}: JSON block renders flair without run button`);
+    assert(jsonBlock.firstCode.top - jsonBlock.flair.bottom >= 4, `${theme}: JSON flair clears first code line`);
+
+    for (const [label, block] of [["list", liveMetrics[4]!], ["quote", liveMetrics[5]!]] as const) {
+      assert(block.flair && block.run, `${theme}: ${label} block renders flair and run`);
+      assert(block.firstCode.top - block.flair.bottom >= 4, `${theme}: ${label} flair clears first code line`);
+      assert(block.firstCode.top - block.run.bottom >= 4, `${theme}: ${label} run clears first code line`);
+    }
+
+    if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, `${theme}-header-live.png`) });
+
+    // 2. Hover the Python flair to trigger the Copy icon swap and hover pill.
+    await page.mouse.move((pyBlock.flair.left + pyBlock.flair.right) / 2, (pyBlock.flair.top + pyBlock.flair.bottom) / 2);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    const hoveredFlair = await page.evaluate(() => {
+      const begin = document.querySelector("#header-live .cm-line.HyperMD-codeblock-begin")!;
+      const flair = begin.querySelector(".code-block-flair")!;
+      const firstCode = begin.nextElementSibling!;
+      const readBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom };
+      };
+      return {
+        flair: readBox(flair),
+        firstCode: readBox(firstCode),
+        bg: getComputedStyle(flair).backgroundColor,
+        afterContent: getComputedStyle(flair, "::after").content,
+      };
+    });
+    assert(hoveredFlair.firstCode.top - hoveredFlair.flair.bottom >= 4, `${theme}: hovered flair clears first code line`);
+    assert(hoveredFlair.bg !== "rgba(0, 0, 0, 0)", `${theme}: hovered flair shows background pill`);
+    assert(hoveredFlair.afterContent !== "none", `${theme}: hovered text flair swaps to copy icon`);
+    if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, `${theme}-header-hover.png`) });
+
+    // 3. Move cursor inside the first Python block and the long-fence Python block.
+    await page.mouse.move(10, 10);
+    const beginHeightOutside = pyBlock.begin.height;
+    const insideMetrics = await page.evaluate(() => {
+      const view = window.editors.get("header-live.md")!;
+      const firstCodePos = view.state.doc.line(4).from;
+      view.dispatch({ selection: { anchor: firstCodePos } });
+      const lines = [...document.querySelectorAll("#header-live .cm-line")];
+      const pyBegin = lines.find((el) => el.classList.contains("HyperMD-codeblock-begin"))!;
+      const pyFirstCode = pyBegin.nextElementSibling!;
+      const pyRun = pyBegin.querySelector("button.code-extension-run")!;
+      const readBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, height: r.height };
+      };
+      const firstResult = {
+        begin: readBox(pyBegin),
+        firstCode: readBox(pyFirstCode),
+        run: readBox(pyRun),
+        hasFlair: Boolean(pyBegin.querySelector(".code-block-flair")),
+      };
+
+      const longFenceLineIndex = view.state.doc.toString().split("\n").findIndex((l) => l.includes("very_long_filename"));
+      view.dispatch({ selection: { anchor: view.state.doc.line(longFenceLineIndex + 1).from } });
+      const updatedBegins = [...document.querySelectorAll("#header-live .cm-line.HyperMD-codeblock-begin")];
+      const longBegin = updatedBegins[3]!;
+      const longRun = longBegin.querySelector("button.code-extension-run")!;
+      const range = document.createRange();
+      const firstText = [...longBegin.childNodes].find((n) => n.nodeType === Node.TEXT_NODE || (n instanceof HTMLElement && !n.matches("button")))!;
+      range.selectNodeContents(firstText);
+      const textRects = [...range.getClientRects()].map((r) => ({ right: r.right }));
+      return { firstResult, longRun: readBox(longRun), textRects, longPaddingEnd: parseFloat(getComputedStyle(longBegin).paddingInlineEnd) };
+    });
+    assert.equal(insideMetrics.firstResult.hasFlair, false, `${theme}: cursor inside block hides flair`);
+    assert(Math.abs(insideMetrics.firstResult.begin.height - beginHeightOutside) <= 1, `${theme}: no vertical header jump when entering block (${beginHeightOutside} vs ${insideMetrics.firstResult.begin.height})`);
+    assert(insideMetrics.firstResult.firstCode.top - insideMetrics.firstResult.run.bottom >= 4, `${theme}: run clears first code line when cursor inside`);
+    assert(insideMetrics.longPaddingEnd >= 36, `${theme}: long fence reserves right padding for run button (${insideMetrics.longPaddingEnd}px)`);
+    assert(insideMetrics.textRects.length > 0, `${theme}: long fence renders visible text`);
+    for (const rect of insideMetrics.textRects) {
+      assert(rect.right <= insideMetrics.longRun.left, `${theme}: long fence text clears run button (${rect.right} <= ${insideMetrics.longRun.left})`);
+    }
+    if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, `${theme}-header-inside.png`) });
+
+    // 4. Verify line-numbered Live Preview clears header too.
+    const numberedClearance = await page.evaluate(async () => {
+      const host = document.querySelector<HTMLElement>("#header-numbered")!;
+      host.style.display = "block";
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const begin = host.querySelector(".cm-line.HyperMD-codeblock-begin")!;
+      const flair = begin.querySelector(".code-block-flair")!;
+      const firstCode = begin.nextElementSibling!;
+      const clearance = firstCode.getBoundingClientRect().top - flair.getBoundingClientRect().bottom;
+      host.style.display = "none";
+      return clearance;
+    });
+    assert(numberedClearance >= 4, `${theme}: line-numbered block flair clears first code line (${numberedClearance}px)`);
+
+    // 5. Reading View checks (unhovered, hovered, titled, non-runnable, saved output).
+    const unhoveredReading = await page.evaluate(() => {
+      const pre = document.querySelector("#header-reading .markdown-rendered pre")!;
+      const copy = pre.querySelector("button.copy-code-button")!;
+      const run = pre.querySelector("button.code-extension-run")!;
+      const saved = document.querySelector("#header-reading pre.code-extension-saved-output")!;
+      return {
+        copyDisplay: getComputedStyle(copy).display,
+        runOpacity: getComputedStyle(run).opacity,
+        savedPaddingTop: parseFloat(getComputedStyle(saved).paddingTop),
+      };
+    });
+    assert.equal(unhoveredReading.copyDisplay, "none", `${theme}: Reading View hides copy button when unhovered`);
+    assert.equal(unhoveredReading.runOpacity, "0", `${theme}: Reading View hides run button when unhovered`);
+    assert(unhoveredReading.savedPaddingTop < 10, `${theme}: saved output keeps compact paddingTop (${unhoveredReading.savedPaddingTop}px)`);
+
+    // Hover first Reading View code block.
+    const firstPrePos = await page.evaluate(() => {
+      const r = document.querySelector("#header-reading .markdown-rendered pre")!.getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 20 };
+    });
+    await page.mouse.move(firstPrePos.x, firstPrePos.y);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    const hoveredReading = await page.evaluate(() => {
+      const readBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      const pre = document.querySelector("#header-reading .markdown-rendered pre")!;
+      const code = pre.querySelector("code")!;
+      const copy = pre.querySelector("button.copy-code-button")!;
+      const run = pre.querySelector("button.code-extension-run")!;
+      return { code: readBox(code), copy: readBox(copy), run: readBox(run) };
+    });
+    assert(Math.abs(hoveredReading.copy.width - 24) <= 1 && Math.abs(hoveredReading.copy.height - 24) <= 1, `${theme}: Reading copy button is 24x24 (${hoveredReading.copy.width}x${hoveredReading.copy.height})`);
+    assert(Math.abs(hoveredReading.run.width - 24) <= 1 && Math.abs(hoveredReading.run.height - 24) <= 1, `${theme}: Reading run button is 24x24 (${hoveredReading.run.width}x${hoveredReading.run.height})`);
+    assert(hoveredReading.code.top - hoveredReading.copy.bottom >= 4, `${theme}: Reading copy clears code (${hoveredReading.code.top - hoveredReading.copy.bottom}px)`);
+    assert(hoveredReading.code.top - hoveredReading.run.bottom >= 4, `${theme}: Reading run clears code (${hoveredReading.code.top - hoveredReading.run.bottom}px)`);
+    assert(hoveredReading.run.left - hoveredReading.copy.right >= 2, `${theme}: Reading copy and run do not overlap (${hoveredReading.run.left - hoveredReading.copy.right}px)`);
+    const readCopyMid = (hoveredReading.copy.top + hoveredReading.copy.bottom) / 2;
+    const readRunMid = (hoveredReading.run.top + hoveredReading.run.bottom) / 2;
+    assert(Math.abs(readCopyMid - readRunMid) <= 1, `${theme}: Reading copy and run align vertically`);
+    if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, `${theme}-header-reading.png`) });
+
+    // Hover titled Reading View code block.
+    const titledPrePos = await page.evaluate(() => {
+      const pres = document.querySelectorAll("#header-reading .markdown-rendered pre");
+      const r = pres[1]!.getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 20 };
+    });
+    await page.mouse.move(titledPrePos.x, titledPrePos.y);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    const titledReading = await page.evaluate(() => {
+      const readBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom };
+      };
+      const pre = document.querySelectorAll("#header-reading .markdown-rendered pre")[1]!;
+      const title = pre.querySelector(".code-extension-title")!;
+      const code = pre.querySelector("code")!;
+      const copy = pre.querySelector("button.copy-code-button")!;
+      const run = pre.querySelector("button.code-extension-run")!;
+      return {
+        pre: readBox(pre),
+        title: readBox(title),
+        titlePaddingEnd: parseFloat(getComputedStyle(title).paddingInlineEnd),
+        code: readBox(code),
+        copy: readBox(copy),
+        run: readBox(run),
+      };
+    });
+    assert(titledReading.title.top >= titledReading.pre.top, `${theme}: titled block title stays inside header`);
+    assert(titledReading.title.bottom <= titledReading.code.top, `${theme}: titled block title sits above code`);
+    assert(titledReading.code.top - titledReading.copy.bottom >= 4, `${theme}: titled block copy clears code`);
+    assert(titledReading.code.top - titledReading.run.bottom >= 4, `${theme}: titled block run clears code`);
+    assert(titledReading.titlePaddingEnd >= 60, `${theme}: titled block reserves right padding for buttons (${titledReading.titlePaddingEnd}px)`);
+    if (screenshotFolder) await page.screenshot({ path: path.join(screenshotFolder, `${theme}-header-reading-titled.png`) });
+
+    // Hover non-runnable Reading View JSON block.
+    const jsonPrePos = await page.evaluate(() => {
+      const pres = document.querySelectorAll("#header-reading .markdown-rendered pre");
+      const r = pres[2]!.getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 20 };
+    });
+    await page.mouse.move(jsonPrePos.x, jsonPrePos.y);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    const jsonReading = await page.evaluate(() => {
+      const readBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { right: r.right, top: r.top, bottom: r.bottom };
+      };
+      const pre = document.querySelectorAll("#header-reading .markdown-rendered pre")[2]!;
+      const code = pre.querySelector("code")!;
+      const copy = pre.querySelector("button.copy-code-button")!;
+      return {
+        pre: readBox(pre),
+        code: readBox(code),
+        copy: readBox(copy),
+        hasRun: Boolean(pre.querySelector("button.code-extension-run")),
+      };
+    });
+    assert.equal(jsonReading.hasRun, false, `${theme}: non-runnable Reading block omits run button`);
+    assert(jsonReading.pre.right - jsonReading.copy.right <= 12, `${theme}: non-runnable Reading copy stays at top-right corner`);
+    assert(jsonReading.code.top - jsonReading.copy.bottom >= 4, `${theme}: non-runnable Reading copy clears code`);
+
+    await page.evaluate(() => {
+      window.editors.get("header-live.md")?.destroy();
+      window.editors.delete("header-live.md");
+      window.editors.get("header-numbered.md")?.destroy();
+      window.editors.delete("header-numbered.md");
+      document.querySelector("#header-test-root")?.remove();
+    });
+  }
+}
 
 try {
   await page.setContent(createObsidianLeafHtml([{ id: "wide", width: "1040px" }, { id: "narrow", width: "400px" }], "light"));
@@ -309,6 +648,8 @@ try {
   });
   assert.deepEqual(await page.evaluate(() => [...window.openNotes]), [], "a hover that was being prepared does not bring a closed note back");
   assert.deepEqual(await retryUntil(() => servers.service.getFindings("wide.md"), (findings) => findings.length === 0), [], "a closed note is forgotten");
+
+  await verifyCodeBlockHeaders();
   assert.deepEqual(errors, []);
   console.log("The editor test passed.");
 } finally {
