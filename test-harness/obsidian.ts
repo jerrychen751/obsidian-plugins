@@ -159,12 +159,56 @@ export class Plugin {
 interface CreateElementOptions {
   cls?: string;
   text?: string;
+  attr?: Record<string, string>;
+}
+
+export function setIcon(parent: HTMLElement, iconId: string): void {
+  const svgNs = "http://www.w3.org/2000/svg";
+  parent.textContent = "";
+  const name = iconId.replace(/^lucide-/, "");
+  const svg = document.createElementNS(svgNs, "svg");
+  svg.setAttribute("xmlns", svgNs);
+  svg.setAttribute("width", "24");
+  svg.setAttribute("height", "24");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("class", `svg-icon lucide-${name}`);
+  if (name === "play") {
+    const poly = document.createElementNS(svgNs, "polygon");
+    poly.setAttribute("points", "6 3 20 12 6 21 6 3");
+    svg.appendChild(poly);
+  } else if (name === "copy") {
+    const rect = document.createElementNS(svgNs, "rect");
+    rect.setAttribute("width", "14");
+    rect.setAttribute("height", "14");
+    rect.setAttribute("x", "8");
+    rect.setAttribute("y", "8");
+    rect.setAttribute("rx", "2");
+    rect.setAttribute("ry", "2");
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("d", "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2");
+    svg.append(rect, path);
+  } else {
+    const circle = document.createElementNS(svgNs, "circle");
+    circle.setAttribute("cx", "12");
+    circle.setAttribute("cy", "12");
+    circle.setAttribute("r", "8");
+    svg.appendChild(circle);
+  }
+  parent.appendChild(svg);
 }
 
 function createObsidianElement(tag: string, options?: CreateElementOptions): HTMLElement {
   const el = document.createElement(tag);
   if (options?.cls) el.className = options.cls;
   if (options?.text) el.textContent = options.text;
+  if (options?.attr) {
+    for (const [key, value] of Object.entries(options.attr)) el.setAttribute(key, value);
+  }
   return el;
 }
 
@@ -178,6 +222,15 @@ Object.assign(HTMLElement.prototype, {
   appendText(this: HTMLElement, text: string) {
     this.append(text);
   },
+  addClass(this: HTMLElement, ...classes: string[]) {
+    this.classList.add(...classes.flatMap((name) => name.split(/\s+/).filter(Boolean)));
+  },
+  toggleClass(this: HTMLElement, cls: string, value: boolean) {
+    this.classList.toggle(cls, value);
+  },
+  hasClass(this: HTMLElement, cls: string) {
+    return this.classList.contains(cls);
+  },
   isShown(this: HTMLElement) {
     return this.offsetParent !== null;
   },
@@ -185,4 +238,5 @@ Object.assign(HTMLElement.prototype, {
 
 Object.assign(window, {
   createDiv: (options?: CreateElementOptions) => createObsidianElement("div", options),
+  createEl: (tag: string, options?: CreateElementOptions) => createObsidianElement(tag, options),
 });
